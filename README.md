@@ -57,10 +57,15 @@ leaderboard (`profit_factor_capped`) and uncapped net in the overview;
 `indexed_volume_usd` is the volume of fills in OrcaLayer's index, not
 Polymarket's figure; Smart Money counts are wallets, whatever their size.
 
-> **New (2026-11-24):** the Premium SSE stream (`/api/public/v1/live/trades`)
-> also carries fills on Polymarket's Protocol V2 markets (rolling out since
-> 2026-11-23), which the public activity feed does not: they come from our
-> indexer ~20-60 s after the block, in the same shape plus `"source": "indexer"`.
+> **New (2026-11-24, faster since 2026-12-01):** the Premium SSE stream
+> (`/api/public/v1/live/trades`) also carries fills on Polymarket's Protocol V2
+> markets (rolling out since 2026-11-23), which the public activity feed does
+> not, in the same shape plus `"source": "indexer"` (the V2 marker) and
+> `"path"`. Most arrive ~1 s after the block (`"path": "fast"`, a direct listener
+> on the exchange's `OrderFilled` events: median 0.9 s, p90 1.4 s); the rest come
+> from our indexer ~30-60 s after the block (`"path": "indexer"`) — a block the
+> listener missed, a market created minutes earlier, or fills from about the last
+> minute before you connected. Each fill comes once either way.
 >
 > **New (2026-07-22):** the Premium SSE stream (`/api/public/v1/live/trades`)
 > now carries `settlement_type` (`MINT` / `MERGE` / `COMPLEMENTARY` / `null`)

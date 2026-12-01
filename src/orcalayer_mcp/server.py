@@ -1683,10 +1683,15 @@ event per filled order (the taker's and each maker's), each naming one wallet.
 
 Since 2026-11-24 fills on Polymarket's Protocol V2 markets (new exchange, rolling
 out since 2026-11-23), which the public activity feed behind the relay does not
-carry, come from our own indexer: same event shape plus "source": "indexer",
-"log_index" and "indexer_published_at_ms", ~20-60 s after the block (median
-~22 s), so sort by "timestamp" if order matters; name / pseudonym / bio /
-profileImage / fee are null in them. Events without "source" are unchanged.
+carry, come from the chain itself: same event shape plus "source": "indexer" (the
+V2 marker), "log_index", "indexer_published_at_ms" and "path". Since 2026-12-01
+most arrive ~1 s after the block ("path": "fast", a direct listener on the
+exchange's OrderFilled events: median 0.9 s, p90 1.4 s); the rest come from our
+indexer ~30-60 s after the block ("path": "indexer") — a block the listener
+missed, a market created minutes earlier, or fills from about the last minute
+before the connection. Each fill comes once either way; a late one can arrive
+after newer events, so sort by "timestamp" if order matters. name / pseudonym /
+bio / profileImage / fee are null in them. Events without "source" are unchanged.
 
 Since 2026-07-22 every event also carries `settlement_type`
 ("MINT" | "MERGE" | "COMPLEMENTARY" | null) — the settlement mechanics of the
