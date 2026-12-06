@@ -1764,19 +1764,24 @@ five profitable ones. Bots (more than 500,000 trades at an average size under
 $20) are detected separately; Polymarket's protocol router contracts are
 excluded platform-wide.
 
-## NegRisk correction
-On linked multi-outcome (NegRisk) markets the resolved profit is halved, and
-when a wallet traded both sides of a market the $1 of a minted or merged full
-set is charged half to each side, so a multi-outcome win counts as one win.
-Win rate is the share of a wallet's resolved markets that ended in profit:
+## P&L after exchange fees
+A wallet's P&L on a market is built only from its own trades there (the fills
+in which it bought or sold), so every position is counted once and in full.
+Each market of a linked multi-outcome (NegRisk) event resolves and is counted
+on its own: No bought on ten candidates is ten resolved markets. The fee the
+exchange kept on the wallet's own trades in a market comes off once the market
+resolves; maker rebates are not added, as on a Polymarket profile. Win rate is
+the share of a wallet's resolved markets that ended in profit after fees:
 markets, not individual fills.
 
 ## P&L method
 For every wallet, market and outcome OrcaLayer keeps a running net position:
 tokens bought minus tokens sold, dollars paid minus dollars received. When the
 market resolves, the result is what the remaining tokens pay out minus the net
-dollars put in. A market is a win when that result is above zero, and total
-P&L is the sum over resolved markets only. For a settled market this gives the
+dollars put in; a minted and merged full set cancels out at settlement. A
+market is a win when that result, after the exchange's fee, is above zero, and
+total P&L is the sum over resolved markets only (markets settled 50/50 or at a
+last fair price stay out). For a settled market this gives the
 same total as first-in, first-out lot accounting: lot order changes when
 profit is recognised, not how much.
 
@@ -1789,6 +1794,9 @@ profit is recognised, not how much.
   its owner never redeemed is still a loss, minted and merged full sets are
   part of what a position cost, and win rate covers every resolved market a
   wallet touched, not only the positions it chose to close.
+- NegRisk conversions (No on one outcome turned into Yes on all the others) are
+  not yet part of a market's P&L, so for wallets that convert often OrcaLayer's
+  total reads lower than their profile's.
 - Because the two are counted differently, they can differ. When a fresh
   Polymarket figure and OrcaLayer's computation disagree on whether a wallet
   is up or down and both amounts are above $100, the wallet page marks
@@ -1825,8 +1833,8 @@ _GLOSSARY = """# Prediction-markets glossary (OrcaLayer)
   a structure rather than directional edge.
 - **Market maker (MM)** — provides liquidity on both sides; P&L is spread capture,
   not a directional call.
-- **NegRisk** — Polymarket's linked multi-outcome markets; resolved P&L is halved
-  and split/merge flows attributed, so nothing is counted twice.
+- **NegRisk** — Polymarket's linked multi-outcome markets: one Yes/No market per
+  outcome, each resolved and counted on its own.
 - **Net-position P&L** — what the remaining tokens pay out at settlement minus the
   net dollars put in, per wallet, market and outcome; resolved markets only.
 - **Profit factor** — gross wins divided by gross losses.
