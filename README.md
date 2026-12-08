@@ -24,7 +24,7 @@ Two ways to use it:
 - **Local (stdio):** `uvx orcalayer-mcp`, for Claude Desktop and other local clients.
 
 Either way it is a thin wrapper over the [`orcalayer`](https://pypi.org/project/orcalayer/)
-Python SDK and exposes eight read-only tools:
+Python SDK and exposes eleven read-only tools:
 
 | Tool | What it does | Key |
 |---|---|---|
@@ -38,8 +38,9 @@ Python SDK and exposes eight read-only tools:
 | `resolution_events` | Markets just proposed, disputed, resolved (with the winner) or reopened | Premium |
 | `price_levels` | Bitcoin / Ethereum price levels: Polymarket chance vs options, gap and its usual range, fill at your size, maker share | Premium |
 | `level_hits` | Bitcoin / Ethereum price levels Binance just touched, with the Polymarket resolution | Premium |
+| `target_vs_stop` | Bitcoin / Ethereum trade with a target and a stop: chance the target, the stop or neither is hit first within 1–24 h | Premium |
 
-Public tools work anonymously. `whale_alerts`, `pnl_leaderboard`, `resolution_events`, `price_levels` and `level_hits` need a Premium API key
+Public tools work anonymously. `whale_alerts`, `pnl_leaderboard`, `resolution_events`, `price_levels`, `level_hits` and `target_vs_stop` need a Premium API key
 ([get one](https://orcalayer.com/pricing)): on the hosted server send it as the
 `Authorization: Bearer <key>` request header (clients that support request
 headers for a connector), on the local server set the `ORCALAYER_API_KEY`
@@ -116,7 +117,7 @@ Add this to your `claude_desktop_config.json`
 }
 ```
 
-The public tools work as-is. For the Premium tools (`whale_alerts`, `pnl_leaderboard`, `resolution_events`, `price_levels`, `level_hits`), add your
+The public tools work as-is. For the Premium tools (`whale_alerts`, `pnl_leaderboard`, `resolution_events`, `price_levels`, `level_hits`, `target_vs_stop`), add your
 API key ([get one](https://orcalayer.com/pricing)):
 
 ```json
@@ -135,7 +136,7 @@ Restart Claude Desktop after editing the config.
 
 ## Use the hosted server
 
-The same ten tools, prompts and resources are served at
+The same eleven tools, prompts and resources are served at
 `https://orcalayer.com/mcp` over Streamable HTTP. No account is needed for the
 public tools. In Claude: Settings → Connectors → Add custom connector → paste
 the URL. For the Premium tools, send your Premium key as the

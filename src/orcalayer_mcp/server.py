@@ -61,8 +61,10 @@ mcp = FastMCP(
         "(pnl_leaderboard), markets just proposed, disputed, resolved or "
         "reopened (resolution_events), Bitcoin and Ethereum price levels on "
         "Polymarket versus the options-implied chance with the fill at your size "
-        "(price_levels) and the levels Binance just touched with how Polymarket "
-        "resolved them (level_hits). Prompts hold ready-made analyses; resources hold the "
+        "(price_levels), the levels Binance just touched with how Polymarket "
+        "resolved them (level_hits) and, for a Bitcoin or Ethereum trade with a "
+        "target and a stop, the chance that the target, the stop or neither is hit "
+        "first within 1-24 hours (target_vs_stop). Prompts hold ready-made analyses; resources hold the "
         "classification methodology, a glossary and the REST API reference."
     ),
 )
@@ -1453,6 +1455,68 @@ def level_hits(
                       "push": "The same items can be pushed to your server: webhook event level_hit (Premium: up to 20 levels)."}}
 
 
+@mcp.tool(title="Bitcoin / Ethereum target vs stop: which is hit first (Premium)",
+          annotations=_read_only("Bitcoin / Ethereum target vs stop: which is hit first (Premium)"))
+def target_vs_stop(
+    asset: Annotated[str, Field(description='"BTC" or "ETH".', json_schema_extra={"enum": ["BTC", "ETH"]})],
+    side: Annotated[str, Field(description='"long" (target above the current price, stop below) or "short" (target below, stop above).',
+                               json_schema_extra={"enum": ["long", "short"]})],
+    target: Annotated[float, Field(description="Target price in USD (Binance).")],
+    stop: Annotated[float, Field(description="Stop price in USD (Binance).")],
+    hours: Annotated[int, Field(description="Window in whole hours, 1 to 24.")] = 3,
+) -> Any:
+    """For a Bitcoin or Ethereum trade with a target and a stop: the chance that
+    the Binance price reaches the target first, the stop first, or neither
+    within `hours` (Premium). The three chances add up to 1.
+
+    calibrated = options volatility (Deribit DVOL) adjusted for the hour of
+    the day and for calm / busy / jumpy markets, fitted on 12 months of
+    Binance 1-minute data; options_view = the options' own view without that
+    calibration. A level marked at_least is more than 3 typical moves away:
+    far levels are reached more often than any of these models says, so
+    treat that chance as a lower bound. BTC and ETH only, windows of 1 to 24
+    hours. Market-implied odds, not advice. The same numbers as the Target vs
+    stop block of the OrcaLayer Trader view in the same minute.
+
+    Needs an OrcaLayer Premium API key (hosted server: the
+    ``Authorization: Bearer <key>`` header; stdio: ORCALAYER_API_KEY).
+    Without a key the result is a short notice, not an error.
+    """
+    key = _request_api_key()
+    if not key:
+        return _premium_notice("target_vs_stop")
+    a = str(asset or "").strip().upper()
+    if a not in ("BTC", "ETH"):
+        raise ToolError('asset must be "BTC" or "ETH".')
+    sd = str(side or "").strip().lower()
+    if sd not in ("long", "short"):
+        raise ToolError('side must be "long" or "short".')
+    try:
+        h = int(hours)
+    except (TypeError, ValueError):
+        raise ToolError("hours must be a whole number from 1 to 24.")
+    if not 1 <= h <= 24:
+        raise ToolError("hours must be from 1 to 24: the odds are calibrated on 1-24 hour windows only.")
+    data = _premium_get(key, "price-prediction/race", {
+        "asset": a, "side": sd, "target": float(target), "stop": float(stop), "hours": h})
+    if not isinstance(data, dict) or not isinstance(data.get("data"), dict):
+        return data
+    d = data["data"]
+    return {
+        "asset": d.get("asset"), "side": d.get("side"), "hours": d.get("hours"), "as_of": d.get("as_of"), "end": d.get("end"),
+        "price_now": d.get("spot"), "target": d.get("target"), "stop": d.get("stop"), "reward_risk": d.get("reward_risk"),
+        "calibrated": d.get("calibrated"), "options_view": d.get("options_view"),
+        "sigma_window": d.get("sigma_window"), "us_open_in_window": d.get("us_open"), "stale": d.get("stale"),
+        "notes": {
+            "read": "calibrated is the main answer; options_view is the options' own view for comparison. Chances are 0-1 and add up to 1.",
+            "at_least": "target.at_least / stop.at_least = that level is more than 3 typical moves (sigma_window) away: its chance is a lower bound.",
+            "us_open": "us_open_in_window = the window includes 13:30-16:30 UTC, when the price moves about twice as much as an average hour.",
+            "page": "Try other levels on https://orcalayer.com/bitcoin-price-prediction/trader (Target vs stop, free).",
+            "disclaimer": "Market-implied odds, not advice.",
+        },
+    }
+
+
 # ── tool list per caller (0.5.7) ─────────────────────────────────────────────
 # Viktor 07.10.2026: on the hosted server a request without a key does not see
 # the Premium tool. Claude's directory connectors carry no key header, so for
@@ -1464,7 +1528,8 @@ def level_hits(
 # A keyless call by name still returns the notice (the SDK only logs "not
 # listed"; FastMCP registers call_tool without input validation).
 _PREMIUM_TOOLS = frozenset({"whale_alerts", "pnl_leaderboard", "resolution_events",  # 0.5.11: + the two plan tools
-                            "price_levels", "level_hits"})  # 0.5.24 (26.11.2026): price prediction
+                            "price_levels", "level_hits",  # 0.5.24 (26.11.2026): price prediction
+                            "target_vs_stop"})  # 0.5.28 (08.12.2026): «Target vs stop»
 _HIDE_PREMIUM_WITHOUT_KEY = False  # main() sets it for --http
 
 
