@@ -12,7 +12,7 @@
       ]
     }
   ],
-  "version": "0.5.27",
+  "version": "0.5.28",
   "websiteUrl": "https://orcalayer.com",
   "repository": {
     "url": "https://github.com/orcalayer/orcalayer-mcp",
@@ -28,13 +28,13 @@
     {
       "registryType": "pypi",
       "identifier": "orcalayer-mcp",
-      "version": "0.5.27",
+      "version": "0.5.28",
       "transport": {
         "type": "stdio"
       },
       "environmentVariables": [
         {
-          "description": "Optional Premium API key from orcalayer.com/pricing: adds the whale_alerts, pnl_leaderboard, resolution_events, price_levels and level_hits tools. Public tools work without it.",
+          "description": "Optional Premium API key from orcalayer.com/pricing: adds the whale_alerts, pnl_leaderboard, resolution_events, price_levels, level_hits and target_vs_stop tools. Public tools work without it.",
           "isRequired": false,
           "format": "string",
           "isSecret": true,
