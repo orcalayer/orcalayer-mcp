@@ -24,7 +24,7 @@ Two ways to use it:
 - **Local (stdio):** `uvx orcalayer-mcp`, for Claude Desktop and other local clients.
 
 Either way it is a thin wrapper over the [`orcalayer`](https://pypi.org/project/orcalayer/)
-Python SDK and exposes eleven read-only tools:
+Python SDK and exposes fourteen tools (thirteen read-only; track_trade writes to your own trade journal):
 
 | Tool | What it does | Key |
 |---|---|---|
@@ -39,8 +39,11 @@ Python SDK and exposes eleven read-only tools:
 | `price_levels` | Bitcoin / Ethereum price levels: Polymarket chance vs options, gap and its usual range, fill at your size, maker share | Premium |
 | `level_hits` | Bitcoin / Ethereum price levels Binance just touched, with the Polymarket resolution | Premium |
 | `target_vs_stop` | Bitcoin / Ethereum trade with a target and a stop: chance the target, the stop or neither is hit first within 1–24 h | Premium |
+| `track_trade` | Record a BTC / ETH trade in your trade journal at the live price with the market odds of that moment (writes; API key, not OAuth) | Premium |
+| `my_trades` | Your tracked trades with the market odds at entry and the result | Premium |
+| `trade_stats` | Do you beat the market? Actual vs expected, the market's 90% range, edge | Premium |
 
-Public tools work anonymously. `whale_alerts`, `pnl_leaderboard`, `resolution_events`, `price_levels`, `level_hits` and `target_vs_stop` need a Premium API key
+Public tools work anonymously. `whale_alerts`, `pnl_leaderboard`, `resolution_events`, `price_levels`, `level_hits`, `target_vs_stop`, `track_trade`, `my_trades` and `trade_stats` need a Premium API key
 ([get one](https://orcalayer.com/pricing)): on the hosted server send it as the
 `Authorization: Bearer <key>` request header (clients that support request
 headers for a connector), on the local server set the `ORCALAYER_API_KEY`
@@ -117,7 +120,7 @@ Add this to your `claude_desktop_config.json`
 }
 ```
 
-The public tools work as-is. For the Premium tools (`whale_alerts`, `pnl_leaderboard`, `resolution_events`, `price_levels`, `level_hits`, `target_vs_stop`), add your
+The public tools work as-is. For the Premium tools (`whale_alerts`, `pnl_leaderboard`, `resolution_events`, `price_levels`, `level_hits`, `target_vs_stop`, `track_trade`, `my_trades`, `trade_stats`), add your
 API key ([get one](https://orcalayer.com/pricing)):
 
 ```json
@@ -136,7 +139,7 @@ Restart Claude Desktop after editing the config.
 
 ## Use the hosted server
 
-The same eleven tools, prompts and resources are served at
+The same fourteen tools, prompts and resources are served at
 `https://orcalayer.com/mcp` over Streamable HTTP. No account is needed for the
 public tools. In Claude: Settings → Connectors → Add custom connector → paste
 the URL. For the Premium tools, send your Premium key as the

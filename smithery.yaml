@@ -7,7 +7,7 @@ startCommand:
     properties:
       orcalayerApiKey:
         type: string
-        description: "Optional Premium API key from orcalayer.com/pricing (enables the Premium tools: whale_alerts, pnl_leaderboard, resolution_events, price_levels, level_hits, target_vs_stop)"
+        description: "Optional Premium API key from orcalayer.com/pricing (enables the Premium tools: whale_alerts, pnl_leaderboard, resolution_events, price_levels, level_hits, target_vs_stop, track_trade, my_trades, trade_stats)"
   commandFunction: |-
     (config) => {
       const env = {};

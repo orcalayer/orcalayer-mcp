@@ -64,7 +64,10 @@ mcp = FastMCP(
         "(price_levels), the levels Binance just touched with how Polymarket "
         "resolved them (level_hits) and, for a Bitcoin or Ethereum trade with a "
         "target and a stop, the chance that the target, the stop or neither is hit "
-        "first within 1-24 hours (target_vs_stop). Prompts hold ready-made analyses; resources hold the "
+        "first within 1-24 hours (target_vs_stop); with an API key it can also record "
+        "such a trade in the user's trade journal at the live price (track_trade, "
+        "only when the user asks) and show the results and whether they beat the "
+        "market odds (my_trades, trade_stats). Prompts hold ready-made analyses; resources hold the "
         "classification methodology, a glossary and the REST API reference."
     ),
 )
@@ -1517,6 +1520,120 @@ def target_vs_stop(
     }
 
 
+def _premium_call(key: str, fn) -> Any:
+    """A Premium SDK call that may write (0.5.29, «Track this trade»): the same errors as _premium_get, plus the read-only
+    refusal of OAuth / agent connections."""
+    try:
+        return fn(_client_for(key))
+    except AuthenticationError as exc:
+        if exc.status_code == 403 and "read-only" in str(exc):
+            raise ToolError("This connection is read-only (OAuth / agent token). Recording or cancelling a trade needs an "
+                            "OrcaLayer API key from https://orcalayer.com/settings.")
+        if exc.status_code == 403:
+            raise ToolError("Your API key is valid but your plan does not include Premium access. Upgrade at https://orcalayer.com/pricing.")
+        raise ToolError("Your API key was rejected (invalid or expired). Check it at https://orcalayer.com/settings.")
+    except OrcaLayerError as exc:
+        raise _real_failure(exc)
+
+
+@mcp.tool(title="Track a Bitcoin / Ethereum trade against the market odds (Premium)",
+          annotations=ToolAnnotations(title="Track a Bitcoin / Ethereum trade against the market odds (Premium)", readOnlyHint=False,
+                                      destructiveHint=False, idempotentHint=False, openWorldHint=True))
+def track_trade(
+    asset: Annotated[str, Field(description='"BTC" or "ETH".', json_schema_extra={"enum": ["BTC", "ETH"]})],
+    side: Annotated[str, Field(description='"long" (target above the current price, stop below) or "short" (target below, stop above).',
+                               json_schema_extra={"enum": ["long", "short"]})],
+    target: Annotated[float, Field(description="Target price in USD (Binance).")],
+    stop: Annotated[float, Field(description="Stop price in USD (Binance).")],
+    hours: Annotated[int, Field(description="Window in whole hours, 1 to 24.")] = 3,
+) -> Any:
+    """Record a Bitcoin or Ethereum trade in the user's OrcaLayer trade journal
+    NOW (Premium). Use it only when the user asks to track / log / record a trade.
+
+    The current Binance price becomes the entry (it cannot be typed in or
+    back-dated) and the market odds of this moment are stored with it: the
+    chance the target is hit first, the stop first, or neither within `hours`.
+    The trade resolves by itself from Binance candles; a target and a stop in
+    the same candle count as the stop. It can be cancelled only within 60
+    seconds (ask the user before recording if unsure); after that it stays in
+    their statistics — losers cannot be deleted. Up to 50 open trades.
+    BTC and ETH only, 1-24 hours. Market-implied odds, not advice.
+
+    Needs an OrcaLayer Premium API key (hosted server: the
+    ``Authorization: Bearer <key>`` header; stdio: ORCALAYER_API_KEY). OAuth
+    connections are read-only and cannot record trades.
+    """
+    key = _request_api_key()
+    if not key:
+        return _premium_notice("track_trade")
+    a = str(asset or "").strip().upper()
+    if a not in ("BTC", "ETH"):
+        raise ToolError('asset must be "BTC" or "ETH".')
+    sd = str(side or "").strip().lower()
+    if sd not in ("long", "short"):
+        raise ToolError('side must be "long" or "short".')
+    try:
+        h = int(hours)
+    except (TypeError, ValueError):
+        raise ToolError("hours must be a whole number from 1 to 24.")
+    if not 1 <= h <= 24:
+        raise ToolError("hours must be from 1 to 24.")
+    data = _premium_call(key, lambda c: c.track_trade(a, sd, float(target), float(stop), hours=h, source="mcp"))
+    if not isinstance(data, dict) or not isinstance(data.get("data"), dict):
+        return data
+    t = data["data"]
+    return {"trade": t, "notes": {
+        "recorded": f"Recorded at {t.get('entry')} ({t.get('opened_at')}); it resolves by itself by {t.get('ends_at')}.",
+        "cancel": f"Can be cancelled only until {t.get('cancellable_until')} (60 s); after that it stays in the statistics.",
+        "odds": "market_odds = the chance the target / the stop / neither comes first within the window, at entry.",
+        "see": "my_trades for the result, trade_stats for 'do I beat the market?'; https://orcalayer.com/my-trades on the site."}}
+
+
+@mcp.tool(title="My tracked trades (Premium)", annotations=_read_only("My tracked trades (Premium)"))
+def my_trades(
+    status: Annotated[str, Field(description='"open", "closed" or "all".', json_schema_extra={"enum": ["open", "closed", "all"]})] = "all",
+    limit: Annotated[int, Field(description="How many, 1 to 100 (larger values return 100).")] = 20,
+) -> Any:
+    """The user's tracked Bitcoin / Ethereum trades, newest first (Premium): the
+    setup, the entry price, the market odds at entry, the result (target_first /
+    stop_first / neither) and how many minutes it took.
+
+    Needs an OrcaLayer Premium API key (hosted server: the
+    ``Authorization: Bearer <key>`` header; stdio: ORCALAYER_API_KEY).
+    """
+    key = _request_api_key()
+    if not key:
+        return _premium_notice("my_trades")
+    st = str(status or "all").strip().lower()
+    if st not in ("open", "closed", "all"):
+        raise ToolError('status must be "open", "closed" or "all".')
+    data = _premium_get(key, "price-prediction/trades", {"status": st, "limit": max(1, min(int(limit), 100))})
+    if not isinstance(data, dict) or not isinstance(data.get("trades"), list):
+        return data
+    return {"trades": data["trades"], "count": len(data["trades"]),
+            "notes": {"result": "status: open, target (target first), stop (stop first), none (neither in the window).",
+                      "same_minute": "true = target and stop in the same candle, counted as the stop."}}
+
+
+@mcp.tool(title="Do I beat the market? Tracked trade statistics (Premium)",
+          annotations=_read_only("Do I beat the market? Tracked trade statistics (Premium)"))
+def trade_stats() -> Any:
+    """Statistics of the user's closed tracked trades against the market odds
+    recorded at entry (Premium): targets / stops / neither vs the counts the
+    market expected, the market's 90% range of the target count, edge = actual
+    / expected targets, by coin, side and window. With fewer than 30 closed
+    trades the verdict is too_few: say there is no conclusion yet.
+
+    Needs an OrcaLayer Premium API key (hosted server: the
+    ``Authorization: Bearer <key>`` header; stdio: ORCALAYER_API_KEY).
+    """
+    key = _request_api_key()
+    if not key:
+        return _premium_notice("trade_stats")
+    data = _premium_get(key, "price-prediction/trades/stats", {})
+    return data.get("data", data) if isinstance(data, dict) else data
+
+
 # ── tool list per caller (0.5.7) ─────────────────────────────────────────────
 # Viktor 07.10.2026: on the hosted server a request without a key does not see
 # the Premium tool. Claude's directory connectors carry no key header, so for
@@ -1529,7 +1646,8 @@ def target_vs_stop(
 # listed"; FastMCP registers call_tool without input validation).
 _PREMIUM_TOOLS = frozenset({"whale_alerts", "pnl_leaderboard", "resolution_events",  # 0.5.11: + the two plan tools
                             "price_levels", "level_hits",  # 0.5.24 (26.11.2026): price prediction
-                            "target_vs_stop"})  # 0.5.28 (08.12.2026): «Target vs stop»
+                            "target_vs_stop",  # 0.5.28 (08.12.2026): «Target vs stop»
+                            "track_trade", "my_trades", "trade_stats"})  # 0.5.29 (08.12.2026): «Track this trade»
 _HIDE_PREMIUM_WITHOUT_KEY = False  # main() sets it for --http
 
 
