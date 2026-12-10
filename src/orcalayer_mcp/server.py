@@ -190,6 +190,17 @@ def _num(value: Any) -> Any:
     return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
+def _iso_utc(ts: Any) -> str | None:
+    """ISO time (UTC, seconds) of a unix timestamp; None when missing."""
+    try:
+        t = int(ts)
+    except (TypeError, ValueError):
+        return None
+    if t <= 0:
+        return None
+    return datetime.fromtimestamp(t, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def _trade_date(ts: Any) -> str | None:
     """ISO date (UTC) of a trade timestamp."""
     try:
@@ -660,8 +671,12 @@ def wallet_overview(
         },
         "performance": {
             "total_pnl": stats.get("total_pnl"),
-            # 0.5.31: the overview never computes it (it was a constant 0, cached up to 4 h); open positions = wallet_positions
-            "unrealized_pnl": None,
+            # 0.5.32: the overview now carries the real figure (orcalayer-main 10.12, backend 801e868): cashPnl of the wallet's live
+            # open positions from Polymarket, read from the open-positions walk cache; pending while the first walk runs.
+            "unrealized_pnl": stats.get("unrealized_pnl"),
+            "unrealized_pnl_pending": stats.get("unrealized_pnl_pending"),
+            "unrealized_pnl_complete": stats.get("unrealized_pnl_complete"),
+            "unrealized_pnl_as_of": _iso_utc(stats.get("unrealized_pnl_as_of")),
             "pnl_24h": stats.get("pnl_24h"),
             "pnl_7d": pnl_7d,
             "realized_pnl_closed_7d": stats.get("pnl_7d"),
@@ -729,8 +744,10 @@ def wallet_overview(
             "liquidity_rewards": _NOTE_LIQUIDITY,
             "habits": "habits: " + _NOTE_HABITS + " null when unavailable.",
             "unrealized_pnl": (
-                "unrealized_pnl: not computed in this summary (null). Open positions with their unrealized P&L are in the "
-                "wallet_positions tool."
+                "unrealized_pnl: unrealized P&L of all the wallet's live open positions, from Polymarket (current value minus "
+                "cost), as of unrealized_pnl_as_of. It is null with unrealized_pnl_pending=true while it is fetched for the first "
+                "time; a few seconds later the same call returns the number. unrealized_pnl_complete=false: the walk over the "
+                "positions was cut short and the figure is partial. Per-position detail is in wallet_positions."
             ),
             "categories": (
                 "categories: share of the wallet's resolved positions in each market category, by count (not dollars), in "
