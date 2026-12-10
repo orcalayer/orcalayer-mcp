@@ -660,7 +660,8 @@ def wallet_overview(
         },
         "performance": {
             "total_pnl": stats.get("total_pnl"),
-            "unrealized_pnl": stats.get("unrealized_pnl"),
+            # 0.5.31: the overview never computes it (it was a constant 0, cached up to 4 h); open positions = wallet_positions
+            "unrealized_pnl": None,
             "pnl_24h": stats.get("pnl_24h"),
             "pnl_7d": pnl_7d,
             "realized_pnl_closed_7d": stats.get("pnl_7d"),
@@ -681,7 +682,8 @@ def wallet_overview(
             "first_trade": _trade_date(first_ts),
             "last_trade": _trade_date(last_ts),
         },
-        # Volume share per market category (e.g. {"CRYPTO": 86.1, ...}).
+        # Share of the wallet's RESOLVED POSITIONS per market category, by count, not dollars (e.g. {"CRYPTO": 86.1, ...}; OTHER =
+        # the rest of 100). 0.5.31: this comment said «volume share», and a reader took 12.3% SPORTS for money (by $ it was ~1%).
         "categories": data.get("categories"),
         "rankings": rankings,
         "form_vs_price": _form_vs_price(data.get("form_vs_price")),
@@ -726,6 +728,14 @@ def wallet_overview(
             "style": _NOTE_STYLE,
             "liquidity_rewards": _NOTE_LIQUIDITY,
             "habits": "habits: " + _NOTE_HABITS + " null when unavailable.",
+            "unrealized_pnl": (
+                "unrealized_pnl: not computed in this summary (null). Open positions with their unrealized P&L are in the "
+                "wallet_positions tool."
+            ),
+            "categories": (
+                "categories: share of the wallet's resolved positions in each market category, by count (not dollars), in "
+                "percent; OTHER = the rest of 100."
+            ),
         },
     }
 
