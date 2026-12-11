@@ -173,10 +173,12 @@ def _client() -> OrcaLayer:
 
 
 # ── field shaping (0.5.0) ────────────────────────────────────────────────────
-# The REST API serves several bases under one name: the leaderboard's
-# `win_rate` / `profit_factor` and the wallet overview's are computed
-# differently (checked on 18 wallets 06.10.2026: they never matched), while
-# `market_win_rate` agrees between the two everywhere. A model comparing two
+# The REST API used to serve several bases under one name: the leaderboard's
+# `win_rate` / `profit_factor` and the wallet overview's were computed
+# differently (checked on 18 wallets 06.10.2026: they never matched). Since
+# 11.12.2026 (0.5.33) there is ONE win rate: market_win_rate = win_rate, the
+# share of resolved markets in profit after exchange fees (orcalayer-main).
+# profit_factor still differs between the two tools. A model comparing two
 # tools must not meet two different numbers under the same label, so the tools
 # expose one explicitly named field per concept and a short `notes` block.
 
@@ -218,8 +220,9 @@ def _resolved(wins: Any, losses: Any) -> int | None:
 
 
 _NOTE_MARKET_WIN_RATE = (
-    "market_win_rate: share of resolved markets the wallet won, one market = one result "
-    "(market_wins / market_losses over resolved_markets). Same basis and value in leaderboard and wallet_overview."
+    "market_win_rate: same value as win_rate (the share of resolved markets that ended in profit after exchange fees; "
+    "one market counts once, whichever sides the wallet traded; market_wins / market_losses over resolved_markets); "
+    "kept under this name for compatibility. It is the win rate the Smart Money test checks (55%+), the same in every tool."
 )
 _NOTE_PNL = (
     "total_pnl: the wallet's lifetime profit and loss in USD as Polymarket reports it "
@@ -357,9 +360,8 @@ def _market_ref(market: str | int) -> str:
 @mcp.tool(title="Smart-money leaderboard", annotations=_read_only("Smart-money leaderboard"))
 def leaderboard(
     sort: Annotated[Literal["pnl", "win_rate", "volume", "trades"], Field(description=(
-        'Ranking key: "pnl" (lifetime profit, default), "win_rate", "volume" or "trades". "win_rate" orders by the '
-        "leaderboard's stored win rate, which is computed differently from the market_win_rate shown, so rows can look "
-        "out of order by that column."))] = "pnl",
+        'Ranking key: "pnl" (lifetime profit, default), "win_rate", "volume" or "trades". "win_rate" orders by '
+        "market_win_rate, the win rate shown."))] = "pnl",
     category: Annotated[str | None, Field(description=(
         'Restrict to wallets mainly trading one category: "Crypto", "Politics", "Sports", "Esports", "Geopolitics", '
         '"Economics", "Tech/AI", "Culture" or "Weather" (case-insensitive). Omit for all categories.'))] = None,
@@ -472,9 +474,8 @@ _NOTE_FORM_VS_PRICE = (
 
 _NOTE_UNDER_RADAR = (
     "under_radar: the wallet is in the top 10% for form against the price over the last 90 days but is not in Smart Money "
-    "(and is not a bot), so Smart Money lists leave it out. Most such wallets miss the Smart Money win-rate bar (55%, "
-    "counted per position; market_win_rate, one market = one result, can be higher): they buy at mid prices and win more "
-    "often than the price implied. Tested before release: marked as of 1 Oct "
+    "(and is not a bot), so Smart Money lists leave it out. Most such wallets miss the Smart Money win-rate bar (55%): "
+    "they buy at mid prices and win more often than the price implied. Tested before release: marked as of 1 Oct "
     "2026, they beat the price over the next six weeks (about +1.8 cents per position; a typical wallet by less) and few "
     "moved into Smart Money, so it is not a 'rising' mark. Past trades, not a forecast "
     "(orcalayer.com/methodology#under-the-radar)."
@@ -724,9 +725,8 @@ def wallet_overview(
                 "tool shows a different figure (gross over closed positions, capped at 99.99)."
             ),
             "is_smart": (
-                "is_smart: the wallet is in " + _SMART_SET + ". The test uses OrcaLayer's stored win rate, which "
-                "is computed differently from market_win_rate, so a Smart Money wallet can show a market_win_rate "
-                "below 55%."
+                "is_smart: the wallet is in " + _SMART_SET + ". Its win-rate condition is market_win_rate of 55% "
+                "or more."
             ),
             "indexed_volume_usd": _NOTE_VOLUME,
             "closed_positions": (
@@ -1185,8 +1185,9 @@ def whale_alerts(
     except OrcaLayerError as exc:
         raise _real_failure(exc)
 
-    # 0.5.3: same naming rules as the other tools. The whale's `win_rate` here
-    # is the leaderboard's stored figure, not market_win_rate, so it is renamed;
+    # 0.5.3: same naming rules as the other tools. The whale's `win_rate` here is
+    # renamed leaderboard_win_rate (0.5.33: kept for compatibility, though since
+    # 11.12.2026 it is the same value as market_win_rate);
     # each alert gets an ISO time next to its unix timestamp (live data, the
     # history-table date issue does not apply).
     if not isinstance(data, dict) or not isinstance(data.get("alerts"), list):
@@ -1212,8 +1213,9 @@ def whale_alerts(
         "params": data.get("params"),
         "notes": {
             "whale": (
-                "whale.leaderboard_win_rate is the leaderboard's stored win rate, a different basis from "
-                "market_win_rate in the leaderboard and wallet_overview tools; whale.total_pnl is the lifetime "
+                "whale.leaderboard_win_rate is the wallet's win rate, the same value as market_win_rate in the "
+                "leaderboard and wallet_overview tools (share of resolved markets in profit after exchange fees); "
+                "whale.total_pnl is the lifetime "
                 "P&L as Polymarket reports it; whale.is_smart: the wallet is in " + _SMART_SET + "."
             ),
             "trade": (
@@ -1699,7 +1701,7 @@ def analyze_wallet(address: str) -> str:
         "1. Call wallet_overview to get its profile and performance.\n"
         "2. Call wallet_positions for its largest open positions.\n"
         "3. Judge whether it is smart money or shows farmer / hedger patterns — "
-        "weigh market win rate, average entry price, the is_smart flag and profit "
+        "weigh win rate (market_win_rate), average entry price, the is_smart flag and profit "
         "factor.\n"
         "4. Conclude: is this a trustworthy directional signal, or noise?"
     )
@@ -1773,8 +1775,10 @@ November 2026).
 
 ## Smart money
 A wallet is flagged **smart money** only when ALL four hold:
-- win rate >= 55% measured **by resolved markets** (not by individual trades),
-- positive total P&L across its resolved markets,
+- win rate >= 55%: the share of its resolved markets that ended in profit
+  after exchange fees; each market counts once, whichever sides it traded
+  (not by individual trades),
+- positive total P&L across its resolved markets after exchange fees,
 - not flagged as a farmer or bot,
 - not losing by Polymarket's own count: if the lifetime profit Polymarket
   reports, no more than three days old, is zero or negative, the badge is
@@ -1850,10 +1854,13 @@ Full version: https://orcalayer.com/methodology
 
 _GLOSSARY = """# Prediction-markets glossary (OrcaLayer)
 
-- **Smart money** — wallet that passes OrcaLayer's four-part test: >=55% market
-  win rate, positive P&L on resolved markets, not a farmer/bot, and not losing by
-  Polymarket's own count; only wallets with 10+ resolved markets are scored. The
-  signal OrcaLayer tracks.
+- **Smart money** — 10+ resolved markets, win rate 55% or higher, positive P&L on
+  resolved markets after fees, not a farmer (average entry price above 95c), and
+  not in the red on its Polymarket profile; bots are excluded. The signal
+  OrcaLayer tracks.
+- **Win rate** — the share of a wallet's resolved markets that ended in profit
+  after exchange fees; each market counts once, whichever sides the wallet
+  traded. One number in every tool (market_win_rate).
 - **Farmer** — wallet whose average buy price is above 95c; inflates win rate by
   buying near-decided markets. Excluded from smart-money stats.
 - **Hedger** — holds offsetting positions on both sides; apparent "profit" can be
