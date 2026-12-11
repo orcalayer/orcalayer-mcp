@@ -178,7 +178,7 @@ def _client() -> OrcaLayer:
 # differently (checked on 18 wallets 06.10.2026: they never matched). Since
 # 11.12.2026 (0.5.33) there is ONE win rate: market_win_rate = win_rate, the
 # share of resolved markets in profit after exchange fees (orcalayer-main).
-# profit_factor still differs between the two tools. A model comparing two
+# Since 24f3bf5 (same day) profit_factor is one ratio too; the leaderboard caps it at 99.99. A model comparing two
 # tools must not meet two different numbers under the same label, so the tools
 # expose one explicitly named field per concept and a short `notes` block.
 
@@ -447,9 +447,9 @@ def leaderboard(
             ),
             "market_win_rate": _NOTE_MARKET_WIN_RATE,
             "profit_factor": (
-                "profit_factor: the leaderboard's gross profit / gross loss over closed positions, capped at 99.99; "
-                "profit_factor_capped = true means almost no recorded losses. wallet_overview reports a different, "
-                "uncapped net profit factor from OrcaLayer's own P&L reconstruction."
+                "profit_factor: profits on the wallet's winning resolved markets divided by losses on its losing ones "
+                "(OrcaLayer's P&L after exchange fees), capped at 99.99 here; profit_factor_capped = true means almost no "
+                "recorded losses. wallet_overview reports the same ratio uncapped."
             ),
             "total_pnl": _NOTE_PNL,
             "indexed_volume_usd": _NOTE_VOLUME,
@@ -721,8 +721,8 @@ def wallet_overview(
             ),
             "market_win_rate": _NOTE_MARKET_WIN_RATE,
             "profit_factor": (
-                "profit_factor: net profit factor from OrcaLayer's net-position P&L per resolved market, not capped. The leaderboard "
-                "tool shows a different figure (gross over closed positions, capped at 99.99)."
+                "profit_factor: profits on the wallet's winning resolved markets divided by losses on its losing ones "
+                "(OrcaLayer's P&L after exchange fees), not capped. The leaderboard tool shows the same ratio capped at 99.99."
             ),
             "is_smart": (
                 "is_smart: the wallet is in " + _SMART_SET + ". Its win-rate condition is market_win_rate of 55% "
