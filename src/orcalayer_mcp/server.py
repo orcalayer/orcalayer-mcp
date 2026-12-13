@@ -147,6 +147,49 @@ def _request_api_key() -> str | None:
     return _ENV_API_KEY
 
 
+# 13.12.2026 (Viktor «так» on UTM tags): a link to a page of the site in a tool result carries UTM tags, so GA4 shows the
+# visits, sign-ups and purchases that start in an AI assistant. utm_source is the client when its user agent tells (behind
+# Anthropic's connector proxy the hosted server sees "Claude-User"), utm_campaign the tool. Pages of the site only: API,
+# MCP and Polymarket links are left as they are. Tool descriptions (tools/list) do not change.
+_SITE = "https://orcalayer.com"
+_UA_SOURCES = (("claude", "claude"), ("chatgpt", "chatgpt"), ("openai", "chatgpt"), ("codex", "codex"), ("cursor", "cursor"))
+
+
+def _utm_source() -> str:
+    request = None
+    try:
+        request = mcp.get_context().request_context.request
+    except (ValueError, LookupError, AttributeError):
+        request = None  # stdio or no active request
+    ua = ""
+    if request is not None:
+        ua = ((getattr(request, "headers", None) or {}).get("user-agent") or "").lower()
+    for needle, source in _UA_SOURCES:
+        if needle in ua:
+            return source
+    return "mcp"
+
+
+def _site_url(path: str, campaign: str, source: str | None = None) -> str:
+    """https://orcalayer.com<path> with utm_source / utm_medium=mcp / utm_campaign."""
+    q = urllib.parse.urlencode({"utm_source": source or _utm_source(), "utm_medium": "mcp", "utm_campaign": campaign})
+    return f"{_SITE}{path}?{q}"
+
+
+def _wallet_url(wallet: Any, campaign: str, source: str | None = None) -> str | None:
+    """The wallet's page on the site (0x address or nickname, lower-cased as the site's canonical URL), or None."""
+    w = str(wallet or "").strip().lower()
+    if not w or (w[:2] == "0x" and not _ADDRESS_RE.fullmatch(w)):
+        return None
+    return _site_url("/wallet/" + urllib.parse.quote(w, safe=""), campaign, source)
+
+
+def _market_url(market_id: Any, campaign: str, source: str | None = None) -> str | None:
+    """The market's page on the site for a numeric market id, or None."""
+    m = str(market_id or "").strip()
+    return _site_url(f"/market/{m}", campaign, source) if m.isdigit() else None
+
+
 def _client_for(key: str | None, timeout: float | None = None) -> OrcaLayer:
     """SDK client for a key (None = anonymous); ``timeout`` overrides the SDK's
     30 s default for lookups that must fail fast (0.5.6, market_consensus)."""
@@ -411,11 +454,13 @@ def leaderboard(
         raise _real_failure(exc)
 
     rows = []
+    src = _utm_source()
     for w in data.get("whales", []) or []:
         pf = _num(w.get("profit_factor"))
         rows.append({
             "wallet": w.get("wallet"),
             "name": w.get("name"),
+            "url": _wallet_url(w.get("wallet"), "leaderboard", src),
             "total_pnl": w.get("total_pnl"),
             "market_win_rate": w.get("market_win_rate"),
             "market_wins": w.get("market_wins"),
@@ -669,6 +714,7 @@ def wallet_overview(
             "pseudonym": profile.get("pseudonym"),
             "address": profile.get("address"),
             "proxy_wallet": profile.get("proxy_wallet"),
+            "url": _wallet_url(profile.get("proxy_wallet") or profile.get("address") or ref, "wallet_overview"),
         },
         "performance": {
             "total_pnl": stats.get("total_pnl"),
@@ -864,6 +910,7 @@ def wallet_positions(
         "shown": len(shown),
         "total_open": total,
         "more_not_shown": max(0, total - len(shown)),
+        "url": _wallet_url(ref, "wallet_positions"),
     }
 
 
@@ -903,10 +950,12 @@ def markets(
     except OrcaLayerError as exc:
         raise _real_failure(exc)
 
+    src = _utm_source()
     shown = [
         {
             "id": m.get("id"),
             "question": m.get("question"),
+            "url": _market_url(m.get("id"), "markets", src),
             "slug": m.get("slug"),
             "event_slug": m.get("event_slug"),
             "category": m.get("category"),
@@ -941,6 +990,7 @@ _EVENT_MARKETS_SHOWN = 15
 def _event_markets(event_slug: str, rows: list[dict]) -> dict:
     """market_consensus answer for an event reference: the event's markets (0.5.6)."""
     rows = sorted(rows, key=lambda r: _num(r.get("volume")) or 0, reverse=True)
+    src = _utm_source()
     return {
         "event": event_slug,
         "markets_in_event": len(rows),
@@ -948,6 +998,7 @@ def _event_markets(event_slug: str, rows: list[dict]) -> dict:
             {
                 "id": r.get("id"),
                 "question": r.get("question"),
+                "url": _market_url(r.get("id"), "market_consensus", src),
                 "price_yes": r.get("price_yes"),
                 "smart_wallets_yes": r.get("whales_yes"),
                 "smart_wallets_no": r.get("whales_no"),
@@ -1058,6 +1109,7 @@ def market_consensus(
         "market": {
             "id": mkt.get("id"),
             "question": mkt.get("question"),
+            "url": _market_url(mkt.get("id"), "market_consensus"),
             "slug": mkt.get("slug"),
             "condition_id": mkt.get("condition_id"),
             "price_yes": price_yes,
@@ -1156,7 +1208,7 @@ def whale_alerts(
     if not key:
         return (
             "whale_alerts is a Premium feature and needs an OrcaLayer API key. "
-            "Get one at https://orcalayer.com/pricing. On the hosted server "
+            f"Get one at {_site_url('/pricing', 'whale_alerts')}. On the hosted server "
             "(https://orcalayer.com/mcp) send it as the request header "
             "`Authorization: Bearer <key>`; for the local stdio server set the "
             "ORCALAYER_API_KEY environment variable."
@@ -1176,7 +1228,7 @@ def whale_alerts(
         if exc.status_code == 403:
             raise ToolError(
                 "Your API key is valid but your plan does not include Premium "
-                "access. Upgrade at https://orcalayer.com/pricing."
+                f"access. Upgrade at {_site_url('/pricing', 'premium_upgrade')}."
             )
         raise ToolError(
             "Your API key was rejected (invalid or expired). Check it at "
@@ -1232,7 +1284,7 @@ def whale_alerts(
 
 def _premium_notice(tool: str) -> str:
     return (
-        f"{tool} is a Premium feature and needs an OrcaLayer API key. Get one at https://orcalayer.com/pricing. "
+        f"{tool} is a Premium feature and needs an OrcaLayer API key. Get one at {_site_url('/pricing', tool)}. "
         "On the hosted server (https://orcalayer.com/mcp) send it as the request header "
         "`Authorization: Bearer <key>`; for the local stdio server set the ORCALAYER_API_KEY environment variable."
     )
@@ -1245,7 +1297,7 @@ def _premium_get(key: str, path: str, params: dict) -> Any:
         if exc.status_code == 403:
             raise ToolError(
                 "Your API key is valid but your plan does not include Premium access. "
-                "Upgrade at https://orcalayer.com/pricing."
+                f"Upgrade at {_site_url('/pricing', 'premium_upgrade')}."
             )
         raise ToolError("Your API key was rejected (invalid or expired). Check it at https://orcalayer.com/settings.")
     except OrcaLayerError as exc:
@@ -1559,7 +1611,8 @@ def _premium_call(key: str, fn) -> Any:
             raise ToolError("This connection is read-only (OAuth / agent token). Recording or cancelling a trade needs an "
                             "OrcaLayer API key from https://orcalayer.com/settings.")
         if exc.status_code == 403:
-            raise ToolError("Your API key is valid but your plan does not include Premium access. Upgrade at https://orcalayer.com/pricing.")
+            raise ToolError("Your API key is valid but your plan does not include Premium access. "
+                            f"Upgrade at {_site_url('/pricing', 'premium_upgrade')}.")
         raise ToolError("Your API key was rejected (invalid or expired). Check it at https://orcalayer.com/settings.")
     except OrcaLayerError as exc:
         raise _real_failure(exc)
