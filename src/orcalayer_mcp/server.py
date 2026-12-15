@@ -69,7 +69,10 @@ mcp = FastMCP(
         "first within 1-24 hours (target_vs_stop); with an API key it can also record "
         "such a trade in the user's trade journal at the live price (track_trade, "
         "only when the user asks) and show the results and whether they beat the "
-        "market odds (my_trades, trade_stats). Prompts hold ready-made analyses; resources hold the "
+        "market odds (my_trades, trade_stats). Premium also covers Polymarket's crypto Up/Down "
+        "rounds: live rounds, recent results and the record (updown_rounds), one round with its "
+        "Smart Money winners and losers (updown_round) and who trades them (updown_participants). "
+        "Prompts hold ready-made analyses; resources hold the "
         "classification methodology, a glossary and the REST API reference."
     ),
 )
@@ -1868,6 +1871,184 @@ def trade_stats() -> Any:
     return data.get("data", data) if isinstance(data, dict) else data
 
 
+# ── Crypto Up/Down (0.5.37, 15.12.2026) ──────────────────────────────────────
+# The Premium REST API /crypto-updown/* (backend ef94ba6 + 05be4f2, 15.12) in three tools. No wallet ranking: main decided
+# 15.12 not to rank Up/Down wallets (only market makers keep their edge); a round's recap names its Smart winners / losers,
+# like the recap page on the site.
+_UD_SLUG_RE = re.compile(r"([a-z]+-updown-[0-9a-z]+-\d{9,11})")
+_UD_TYPES = {"mm": "market_maker", "dir": "directional_bot", "smart": "smart_money", "whale": "whale", "new": "new_wallet",
+             "other": "other"}
+
+
+def _ud_series_list(key: str) -> list[dict]:
+    d = _premium_get(key, "crypto-updown/series", {})
+    return d.get("series") or [] if isinstance(d, dict) else []
+
+
+def _ud_series_arg(series: str | None, known: list[dict]) -> str | None:
+    if series is None or not str(series).strip():
+        return None
+    s = str(series).strip().lower().replace("_", "-").replace(" ", "-")
+    names = [x.get("series") for x in known if x.get("series")]
+    if s not in names:
+        raise ToolError(f"Unknown Up/Down series {series!r}. Series: {', '.join(names)}.")
+    return s
+
+
+@mcp.tool(title="Crypto Up/Down rounds: live round, recent results and the record (Premium)",
+          annotations=_read_only("Crypto Up/Down rounds: live round, recent results and the record (Premium)"))
+def updown_rounds(
+    series: Annotated[str | None, Field(description=(
+        'One series, e.g. "btc-5m", "btc-15m", "eth-1h", "sol-15m", "xrp-5m", "btc-daily". '
+        "Omit for every series: its live round and its record."))] = None,
+    limit: Annotated[int, Field(description="Recent rounds of the series, newest first, 1 to 100 (only with series).")] = 12,
+    days: Annotated[int, Field(description="Window of the record, 1 to 60 days.")] = 30,
+) -> Any:
+    """Polymarket's crypto Up/Down markets (will BTC / ETH / SOL / XRP close
+    the 5-minute, 15-minute, hourly or daily round above the price it started
+    at?) (Premium).
+
+    Without ``series``: every series with its live round (the price to beat
+    once known) and its record over ``days``. With ``series``: the live round,
+    the latest rounds (result, price to beat, final price, volume, wallets,
+    how Smart Money wallets did and how they leaned before the start) and the
+    record. The record is history, not a signal: how often Up won, the average
+    round volume, and in rounds where Smart Money leaned one way before the
+    start (>= 60 % of its money on one side), how often that side won.
+
+    Needs an OrcaLayer Premium API key (hosted server: the
+    ``Authorization: Bearer <key>`` header; stdio: ORCALAYER_API_KEY).
+    Without a key the result is a short notice, not an error.
+    """
+    key = _request_api_key()
+    if not key:
+        return _premium_notice("updown_rounds")
+    known = _ud_series_list(key)
+    s = _ud_series_arg(series, known)
+    days = max(1, min(int(days), 60))
+    stats = _premium_get(key, "crypto-updown/stats", {"days": days, "series": s or None})
+    rec = {x.get("series"): x for x in (stats.get("series") or [])} if isinstance(stats, dict) else {}
+    notes = {
+        "price_to_beat": "ptb = the Chainlink price at the round start; the round resolves Up if the final price is at or above it.",
+        "record": ("up_share = share of confirmed rounds that resolved Up; smart_lean_hit_rate = in rounds where Smart Money put >= 60 % "
+                   "of its pre-start money on one side, how often that side won. A past record, not a signal."),
+        "times": "Unix seconds, UTC.",
+    }
+    if s is None:
+        out = []
+        for x in known:
+            live = x.get("live") or {}
+            out.append({"series": x.get("series"), "price_source": x.get("price_source"),
+                        "live": {k: live.get(k) for k in ("slug", "start_ts", "end_ts", "ptb", "state")} if live else None,
+                        "next": x.get("next"), "record": rec.get(x.get("series")),
+                        "url": _site_url(f"/up-down/{x.get('series')}", "updown_rounds")})
+        return {"days": days, "series": out, "count": len(out), "notes": notes}
+    rounds = _premium_get(key, "crypto-updown/rounds", {"series": s, "limit": max(1, min(int(limit), 100))})
+    rows = []
+    for r in (rounds.get("rounds") or []) if isinstance(rounds, dict) else []:
+        rows.append({k: r.get(k) for k in ("slug", "start_ts", "end_ts", "state", "result", "ptb", "final", "delta",
+                                          "volume_usd", "wallets_n", "trades_n", "smart", "lean_before_start", "market_id",
+                                          "polymarket_url")}
+                    | {"recap_url": _site_url(f"/up-down/recap/{r.get('slug')}", "updown_rounds")})
+    cur = next((x for x in known if x.get("series") == s), {})
+    notes["rounds"] = ("smart = Smart Money wallets in the round (n, won_n, net_pnl in USD); lean_before_start = their money on "
+                       "Up / Down before the start (up_pct). state: live / resolving / confirmed. Details of one round: updown_round.")
+    return {"series": s, "live": cur.get("live"), "next": cur.get("next"), "record": rec.get(s), "days": days,
+            "rounds": rows, "count": len(rows), "has_more": rounds.get("has_more") if isinstance(rounds, dict) else None,
+            "url": _site_url(f"/up-down/{s}", "updown_rounds"), "notes": notes}
+
+
+@mcp.tool(title="One crypto Up/Down round: result, Smart Money winners and losers, odds path (Premium)",
+          annotations=_read_only("One crypto Up/Down round: result, Smart Money winners and losers, odds path (Premium)"))
+def updown_round(
+    round: Annotated[str, Field(description=(
+        'The round slug, e.g. "btc-updown-5m-1797332100", or a Polymarket / OrcaLayer link that contains it. '
+        "updown_rounds lists the slugs."))],
+) -> Any:
+    """One Polymarket crypto Up/Down round (Premium): price to beat, final
+    price and result; once confirmed, how Smart Money wallets did (count, won,
+    net P&L, the biggest winners and losers by name), how they leaned before
+    the start and who made the volume (market makers, directional bots, Smart
+    Money, whales, new wallets, others); and Polymarket's Up price through the
+    round (at most 40 points, with its open, low, high and close).
+
+    Needs an OrcaLayer Premium API key (hosted server: the
+    ``Authorization: Bearer <key>`` header; stdio: ORCALAYER_API_KEY).
+    Without a key the result is a short notice, not an error.
+    """
+    key = _request_api_key()
+    if not key:
+        return _premium_notice("updown_round")
+    m = _UD_SLUG_RE.search(str(round or "").strip().lower())
+    if not m:
+        raise ToolError('Expected a round slug like "btc-updown-5m-1797332100" (updown_rounds lists them).')
+    slug = m.group(1)
+    rd = _premium_get(key, f"crypto-updown/round/{slug}", {})
+    if not isinstance(rd, dict) or rd.get("error"):
+        return rd
+    out: dict[str, Any] = {k: rd.get(k) for k in ("slug", "series", "start_ts", "end_ts", "state", "result", "ptb", "ptb_source",
+                                                  "final", "final_source", "market_id", "rule", "price_source", "polymarket_url")}
+    if rd.get("ptb") is not None and rd.get("final") is not None:
+        out["delta"] = float(rd["final"]) - float(rd["ptb"])
+    out["recap_url"] = _site_url(f"/up-down/recap/{slug}", "updown_round")
+    if rd.get("state") == "confirmed":
+        try:
+            rc = _premium_get(key, f"crypto-updown/round/{slug}/recap", {})
+        except ToolError:
+            rc = None
+        if isinstance(rc, dict) and not rc.get("error"):
+            vt = rc.get("vol_by_type") or {}
+            out["smart_money"] = {"n": rc.get("smart_n"), "won_n": rc.get("smart_won_n"), "net_pnl_usd": rc.get("smart_net_pnl"),
+                                  "top_winners": rc.get("smart_won"), "top_losers": rc.get("smart_lost"),
+                                  "lean_before_start": rc.get("lean_before_start")}
+            out["volume_share_pct_by_type"] = {_UD_TYPES.get(k, k): v for k, v in vt.items()}
+        else:
+            out["smart_money"] = None
+            out["recap_note"] = "The recap is built a few minutes after the round is confirmed; try again shortly."
+    try:
+        od = _premium_get(key, f"crypto-updown/round/{slug}/odds", {})
+    except ToolError:
+        od = None
+    pts = (od or {}).get("odds") or [] if isinstance(od, dict) else []
+    if pts:
+        step = max(1, -(-len(pts) // 40))
+        ps = [p[1] for p in pts]
+        out["up_price"] = {"open": ps[0], "low": min(ps), "high": max(ps), "close": ps[-1], "points": len(pts),
+                           "resolution_s": od.get("resolution_s"), "path": [[int(p[0]), p[1]] for p in pts[::step]]}
+    out["notes"] = {"up_price": "Polymarket's price of Up, 0-1 (= the market's chance of Up); path is [unix seconds, price].",
+                    "smart_money": "Smart Money = OrcaLayer's label for wallets profitable over their whole Polymarket record.",
+                    "volume_share_pct_by_type": "Share of the round's volume, %."}
+    return out
+
+
+@mcp.tool(title="Who trades crypto Up/Down and who makes money (Premium)",
+          annotations=_read_only("Who trades crypto Up/Down and who makes money (Premium)"))
+def updown_participants(
+    series: Annotated[str | None, Field(description='One series, e.g. "btc-5m". Omit for every series and all together.')] = None,
+    days: Annotated[int, Field(description="Window, 1 to 30 days.")] = 30,
+) -> Any:
+    """Who trades Polymarket's crypto Up/Down markets and how each group
+    does (Premium), without addresses: market makers (bots quoting both sides),
+    directional bots, Smart Money wallets and everyone else — wallets, share of
+    volume, P&L after fees, P&L per $ traded and the share of wallets in
+    profit, per series and for all series together.
+
+    Needs an OrcaLayer Premium API key (hosted server: the
+    ``Authorization: Bearer <key>`` header; stdio: ORCALAYER_API_KEY).
+    Without a key the result is a short notice, not an error.
+    """
+    key = _request_api_key()
+    if not key:
+        return _premium_notice("updown_participants")
+    s = _ud_series_arg(series, _ud_series_list(key)) if series else None
+    data = _premium_get(key, "crypto-updown/participants", {"days": max(1, min(int(days), 30)), "series": s})
+    if isinstance(data, dict):
+        data["notes"] = {"volume": "Volume counts both sides of every trade, so it is about twice the market volume.",
+                         "types": "As of the last nightly classification; Smart Money = OrcaLayer label over the whole Polymarket record.",
+                         "url": _site_url("/up-down", "updown_participants")}
+    return data
+
+
 # ── tool list per caller (0.5.7) ─────────────────────────────────────────────
 # Viktor 07.10.2026: on the hosted server a request without a key does not see
 # the Premium tool. Claude's directory connectors carry no key header, so for
@@ -1881,7 +2062,8 @@ def trade_stats() -> Any:
 _PREMIUM_TOOLS = frozenset({"whale_alerts", "pnl_leaderboard", "resolution_events",  # 0.5.11: + the two plan tools
                             "price_levels", "level_hits",  # 0.5.24 (26.11.2026): price prediction
                             "target_vs_stop",  # 0.5.28 (08.12.2026): «Target vs stop»
-                            "track_trade", "my_trades", "trade_stats"})  # 0.5.29 (08.12.2026): «Track this trade»
+                            "track_trade", "my_trades", "trade_stats",  # 0.5.29 (08.12.2026): «Track this trade»
+                            "updown_rounds", "updown_round", "updown_participants"})  # 0.5.37 (15.12.2026): crypto Up/Down
 _HIDE_PREMIUM_WITHOUT_KEY = False  # main() sets it for --http
 
 
