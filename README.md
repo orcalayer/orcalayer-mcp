@@ -24,7 +24,7 @@ Two ways to use it:
 - **Local (stdio):** `uvx orcalayer-mcp`, for Claude Desktop and other local clients.
 
 Either way it is a thin wrapper over the [`orcalayer`](https://pypi.org/project/orcalayer/)
-Python SDK and exposes fourteen tools (thirteen read-only; track_trade writes to your own trade journal):
+Python SDK and exposes sixteen tools (fifteen read-only; track_trade writes to your own trade journal):
 
 | Tool | What it does | Key |
 |---|---|---|
@@ -33,6 +33,8 @@ Python SDK and exposes fourteen tools (thirteen read-only; track_trade writes to
 | `wallet_positions` | A wallet's largest open positions | No |
 | `markets` | Track smart money flows: search markets and see how many Smart Money wallets hold each side | No |
 | `market_consensus` | Smart-money consensus on one market vs its price (head-count + capital-weighted) | No |
+| `isw_frontline` | Ukraine territory markets vs the ISW frontline map: threat, control, coverage, distance to the front, events | No |
+| `weather_markets` | Daily temperature markets: live station readings, bucket prices, model ensemble, largest positions | No |
 | `whale_alerts` | Real-time alerts on profitable wallets: live feed of smart-whale trades | Premium |
 | `pnl_leaderboard` | Wallets ranked by realized P&L over the last 7 or 30 days (any window since June 2026) | Premium |
 | `resolution_events` | Markets just proposed, disputed, resolved (with the winner) or reopened | Premium |
@@ -139,7 +141,7 @@ Restart Claude Desktop after editing the config.
 
 ## Use the hosted server
 
-The same fourteen tools, prompts and resources are served at
+The same sixteen tools, prompts and resources are served at
 `https://orcalayer.com/mcp` over Streamable HTTP. No account is needed for the
 public tools. In Claude: Settings → Connectors → Add custom connector → paste
 the URL. For the Premium tools, send your Premium key as the

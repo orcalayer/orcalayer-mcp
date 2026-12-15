@@ -55,7 +55,9 @@ mcp = FastMCP(
         "ranking of profitable traders (leaderboard), a wallet's profile and open "
         "positions (wallet_overview, wallet_positions), market search with Smart "
         "Money wallet counts (markets) and the Smart Money consensus on one market "
-        "versus its price (market_consensus). Requests that carry an OrcaLayer "
+        "versus its price (market_consensus), Polymarket's Ukraine territory markets read "
+        "against the ISW frontline map (isw_frontline) and daily temperature markets with "
+        "live station readings (weather_markets). Requests that carry an OrcaLayer "
         "Premium API key also get recent trades by Smart Money wallets "
         "(whale_alerts), the realized PnL ranking over 7 or 30 days "
         "(pnl_leaderboard), markets just proposed, disputed, resolved or "
@@ -1178,6 +1180,156 @@ def market_consensus(
 
 
 # ── premium tool ─────────────────────────────────────────────────────────────
+
+# ── free data tools 0.5.36 (Viktor 15.12.2026: «додати в MCP безкоштовний інструмент… і то, і то») ──────────────────
+# ISW frontline (backend a1dfd98) and weather markets, both free on the REST API. They always call the API anonymously:
+# with a key the SDK routes through the Premium surface /api/public/v1, which does not carry these routes.
+
+def _anon_get(path: str, params: dict | None = None) -> Any:
+    try:
+        return _client_for(None)._get(path, params or {})
+    except OrcaLayerError as exc:
+        raise _real_failure(exc)
+
+
+def _not_found(exc: OrcaLayerError) -> bool:
+    return getattr(exc, "status_code", None) == 404
+
+
+_ISW_NOTE = (
+    "A reading of ISW's (Institute for the Study of War) daily frontline map against the area each Polymarket market names — "
+    "not a market resolution; each market resolves by its own rules. threat: CRITICAL = the market's condition is met on the map "
+    "(captured / entered), HIGH / MEDIUM / LOW = Russian-held ground is near (closest_distance_m), SAFE = far. coverage = share of "
+    "the market's area under Russian control or advance."
+)
+
+
+@mcp.tool(title="Ukraine frontline vs Polymarket territory markets (ISW)",
+          annotations=_read_only("Ukraine frontline vs Polymarket territory markets (ISW)"))
+def isw_frontline(
+    city: Annotated[str | None, Field(description=(
+        "A tracked city, e.g. \"Kostyantynivka\" (case, spaces and hyphens are ignored). Omit to list every tracked city, "
+        "worst threat first."))] = None,
+    days: Annotated[int, Field(description="With a city: how many days of its events to return, 1 to 400.")] = 30,
+    limit: Annotated[int, Field(description="Without a city: how many cities to return, 1 to 60.")] = 30,
+) -> dict:
+    """Polymarket «Will Russia capture / enter <city>» markets read against the ISW frontline map.
+
+    Without a city: every tracked Ukrainian city, worst threat first — threat level, how many of its markets are already
+    met on the map, Russian advance and 24-hour gains, coverage and the distance to Russian-held ground. With a city: its
+    markets (threat, control, coverage, distance, price), and its frontline events of the last `days`.
+    """
+    if not city:
+        rows = (_anon_get("isw/cities").get("cities") or [])[:max(1, min(limit, 60))]
+        counts: dict[str, int] = {}
+        for r in rows:
+            counts[r.get("worst_threat") or "?"] = counts.get(r.get("worst_threat") or "?", 0) + 1
+        return {"cities": rows, "shown": len(rows), "by_worst_threat": counts,
+                "page": _site_url("/territory", "isw_frontline"), "notes": {"isw": _ISW_NOTE}}
+    name = str(city).strip()
+    try:
+        d = _client_for(None)._get(f"isw/city/{urllib.parse.quote(name, safe='')}", {"days": max(1, min(days, 400))})
+    except OrcaLayerError as exc:
+        if not _not_found(exc):
+            raise _real_failure(exc)
+        tracked = sorted(r.get("city") for r in (_anon_get("isw/cities").get("cities") or []) if r.get("city"))
+        raise ToolError(f"{name!r} is not a tracked city. Tracked: {', '.join(tracked)}.")
+    src = _utm_source()
+    subs = []
+    for sub in d.get("subscriptions") or []:
+        m = sub.get("market") or {}
+        subs.append({k: sub.get(k) for k in ("label", "check_type", "threat", "russian_control", "russian_advance", "gains_24h",
+                                            "coverage", "closest_distance_m")}
+                    | {"market": {"id": m.get("id"), "question": m.get("question"), "price_yes": m.get("price_yes"),
+                                  "volume": m.get("volume"), "end_date": m.get("end_date"),
+                                  "url": _market_url(m.get("id"), "isw_frontline", src)}})
+    events = [{k: e.get(k) for k in ("timestamp", "event_type", "severity", "details", "subscription_label")}
+              for e in (d.get("events") or [])[:30]]
+    return {"city": d.get("city"), "worst_threat": d.get("worst_threat"), "coordinates": d.get("coordinates"),
+            "last_check": _iso_utc(d.get("last_check")) or d.get("last_check"), "stale": d.get("stale"),
+            "markets": subs, "events": events, "events_days": d.get("events_days"),
+            "page": _site_url("/territory", "isw_frontline", src), "notes": {"isw": _ISW_NOTE}}
+
+
+_WEATHER_NOTE = (
+    "Daily highest / lowest temperature markets on Polymarket. observed_* = the resolution station's readings so far today "
+    "(local date); buckets = the market's outcome ranges with their YES price (≈ the market's chance). ensemble = the spread of a "
+    "51-member weather-model ensemble for that day's value. Temperatures in °C unless a bucket names °F."
+)
+
+
+def _weather_slug(city: str) -> str:
+    q = str(city).strip().lower()
+    rows = _anon_get("weather/cities").get("cities") or []
+    for r in rows:
+        if q in ((r.get("slug") or "").lower(), (r.get("name") or "").lower()):
+            return r["slug"]
+    q2 = re.sub(r"[^a-z0-9]+", "-", q).strip("-")
+    for r in rows:
+        if q2 == (r.get("slug") or "") or q2.replace("-", "") == re.sub(r"[^a-z0-9]", "", (r.get("name") or "").lower()):
+            return r["slug"]
+    raise ToolError(f"{city!r} has no temperature markets. Cities: {', '.join(sorted(r.get('slug') for r in rows if r.get('slug')))}.")
+
+
+@mcp.tool(title="Weather temperature markets", annotations=_read_only("Weather temperature markets"))
+def weather_markets(
+    city: Annotated[str | None, Field(description=(
+        "A city slug or name, e.g. \"nyc\", \"London\", \"hong-kong\". Omit to list every city with open temperature markets, "
+        "by volume."))] = None,
+    limit: Annotated[int, Field(description="Without a city: how many cities to return, 1 to 60.")] = 20,
+) -> dict:
+    """Polymarket daily temperature markets with live station readings.
+
+    Without a city: every city with open highest / lowest temperature markets — local time, current and today's highest
+    reading, the market's favourite bucket and its price, volume. With a city: today's readings and conditions at the
+    resolution station, yesterday's extremes, when the daily high usually happens, this month's climate normals, each open
+    market's buckets with prices and the weather-model ensemble spread, and the largest current positions.
+    """
+    src = _utm_source()
+    if not city:
+        d = _anon_get("weather/cities")
+        rows = sorted(d.get("cities") or [], key=lambda r: -(_num(r.get("event_volume")) or 0))[:max(1, min(limit, 60))]
+        out = [{"slug": r.get("slug"), "name": r.get("name"), "country": r.get("country"), "local_time": r.get("local_time"),
+                "curr_temp_c": _num(r.get("curr_temp_c")), "max_temp_c_today": _num(r.get("max_temp_c")),
+                "favourite_bucket": r.get("lead_bucket"), "favourite_price": _num(r.get("lead_yes")),
+                "open_volume_usd": _num(r.get("event_volume")), "open_markets": r.get("n_events"),
+                "url": _site_url(f"/weather/{r.get('slug')}", "weather_markets", src)} for r in rows]
+        t = d.get("totals") or {}
+        return {"cities": out, "shown": len(out),
+                "totals": {k: t.get(k) for k in ("n_cities", "live_events", "open_volume", "vol_24h")},
+                "notes": {"weather": _WEATHER_NOTE}}
+    slug = _weather_slug(city)
+    d = _anon_get(f"weather/city/{slug}")
+    c, truth = d.get("city") or {}, d.get("truth") or {}
+    today = next(iter(truth.values()), {}) if isinstance(truth, dict) else {}
+    markets = []
+    for e in d.get("events") or []:
+        bs = sorted(e.get("buckets") or [], key=lambda b: -(_num(b.get("yes")) or 0))
+        ens = e.get("ensemble_spread") or {}
+        markets.append({"title": e.get("title"), "date": e.get("date_local"), "kind": e.get("kind"),
+                        "volume_usd": _num(e.get("volume")),
+                        "buckets": [{"bucket": b.get("bucket"), "price_yes": _num(b.get("yes")), "volume_usd": _num(b.get("volume")),
+                                     "url": _market_url(b.get("market_id"), "weather_markets", src)} for b in bs[:6]],
+                        "buckets_total": len(bs),
+                        "ensemble": {k: ens.get(k) for k in ("n", "p10", "p90", "min", "max")} if ens else None})
+    try:
+        smart = (_client_for(None)._get(f"weather/city/{slug}/smart", {}).get("traders") or [])
+    except OrcaLayerError:
+        smart = []
+    top = sorted(smart, key=lambda x: -(_num(x.get("size_usd")) or 0))[:8]
+    return {
+        "city": {k: c.get(k) for k in ("slug", "name", "country", "tz", "local_time", "local_date", "icao", "resolution_url")},
+        "observed_today": {"max_c": _num(today.get("max")), "min_c": _num(today.get("min")), "readings": today.get("obs"),
+                           "updated_at": today.get("updated_at")},
+        "latest_reading": d.get("latest_metar"), "conditions": d.get("conditions"),
+        "yesterday": d.get("truth_yesterday"), "daily_high_window": d.get("peak_window"), "climate_normals": d.get("climo"),
+        "markets": markets,
+        "largest_positions": [{k: x.get(k) for k in ("name", "wallet", "smart", "position", "bucket", "price", "size_usd")}
+                              | {"url": _wallet_url(x.get("wallet"), "weather_markets", src)} for x in top],
+        "page": _site_url(f"/weather/{slug}", "weather_markets", src),
+        "notes": {"weather": _WEATHER_NOTE},
+    }
+
 
 @mcp.tool(title="Whale trade alerts (Premium)", annotations=_read_only("Whale trade alerts (Premium)"))
 def whale_alerts(
