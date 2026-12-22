@@ -34,7 +34,7 @@
       },
       "environmentVariables": [
         {
-          "description": "Optional Premium API key from orcalayer.com/pricing: adds the whale_alerts, pnl_leaderboard, resolution_events, price_levels, level_hits, target_vs_stop, track_trade, my_trades, trade_stats, updown_rounds, updown_round, updown_participants, wallet_verdict, smart_money_vs_price, weather_today and weather_forecast tools. Public tools work without it.",
+          "description": "Optional Premium API key from orcalayer.com/pricing: adds the whale_alerts, pnl_leaderboard, resolution_events, price_levels, level_hits, target_vs_stop, track_trade, my_trades, trade_stats, updown_rounds, updown_round, updown_participants, wallet_verdict, market_brief, smart_money_vs_price, weather_today and weather_forecast tools. Public tools work without it.",
           "isRequired": false,
           "format": "string",
           "isSecret": true,

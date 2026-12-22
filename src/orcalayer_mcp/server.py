@@ -73,7 +73,8 @@ mcp = FastMCP(
         "rounds: live rounds, recent results and the record (updown_rounds), one round with its "
         "Smart Money winners and losers (updown_round) and who trades them (updown_participants), "
         "and ready answers: whether a wallet is worth copying, with reasons and a tested label "
-        "(wallet_verdict), and the open markets where Smart Money leans against the price "
+        "(wallet_verdict), one market in one call with live prices, fills, Smart Money by side and settlement "
+        "(market_brief), and the open markets where Smart Money leans against the price "
         "(smart_money_vs_price); and what is already decided in today's highest-temperature markets "
         "(weather_today), the forecast chance of every temperature bucket for today and the next days (weather_forecast). "
         "Prompts hold ready-made analyses; resources hold the "
@@ -1028,6 +1029,33 @@ def _event_markets(event_slug: str, rows: list[dict]) -> dict:
     }
 
 
+def _resolve_market(market: str | int, key: str | None) -> tuple[str, dict | None]:
+    """(market id / condition id / slug, None), or (event slug, the event's markets) for an event that groups several."""
+    ref = _market_ref(market)
+    if not ref:
+        raise ToolError("market is empty. " + _MARKET_ACCEPTED)
+    if not (_MARKET_ID_RE.fullmatch(ref) or _SLUG_RE.fullmatch(ref)):
+        raise ToolError(f"{str(market).strip()!r} is not a market reference. " + _MARKET_ACCEPTED)
+
+    if not _MARKET_ID_RE.fullmatch(ref):
+        # 0.5.6: slugs go through market search first (~1 s). It knows open
+        # markets by their own slug and by their event's slug; a miss (closed
+        # market or unknown slug) falls through to the direct lookup below.
+        try:
+            found = (_client_for(key).markets(ref, limit=100) or {}).get("markets") or []
+        except OrcaLayerError:
+            found = []
+        exact = [r for r in found if (r.get("slug") or "").lower() == ref]
+        event = [r for r in found if (r.get("event_slug") or "").lower() == ref]
+        if exact:
+            ref = str(exact[0].get("id"))
+        elif len(event) == 1:
+            ref = str(event[0].get("id"))
+        elif event:
+            return ref, _event_markets(ref, event)
+    return ref, None
+
+
 @mcp.tool(title="Smart-money consensus on a market", annotations=_read_only("Smart-money consensus on a market"))
 def market_consensus(
     market: Annotated[str | int, Field(description=(
@@ -1065,29 +1093,10 @@ def market_consensus(
     returns the event's markets with their ids and Smart Money wallet counts
     instead, since the consensus is per market.
     """
-    ref = _market_ref(market)
-    if not ref:
-        raise ToolError("market is empty. " + _MARKET_ACCEPTED)
-    if not (_MARKET_ID_RE.fullmatch(ref) or _SLUG_RE.fullmatch(ref)):
-        raise ToolError(f"{str(market).strip()!r} is not a market reference. " + _MARKET_ACCEPTED)
-
     key = _request_api_key()
-    if not _MARKET_ID_RE.fullmatch(ref):
-        # 0.5.6: slugs go through market search first (~1 s). It knows open
-        # markets by their own slug and by their event's slug; a miss (closed
-        # market or unknown slug) falls through to the direct lookup below.
-        try:
-            found = (_client_for(key).markets(ref, limit=100) or {}).get("markets") or []
-        except OrcaLayerError:
-            found = []
-        exact = [r for r in found if (r.get("slug") or "").lower() == ref]
-        event = [r for r in found if (r.get("event_slug") or "").lower() == ref]
-        if exact:
-            ref = str(exact[0].get("id"))
-        elif len(event) == 1:
-            ref = str(event[0].get("id"))
-        elif event:
-            return _event_markets(ref, event)
+    ref, several = _resolve_market(market, key)
+    if several:
+        return several
 
     try:
         data = _client_for(key, timeout=_MARKET_LOOKUP_TIMEOUT).market(ref)
@@ -2071,7 +2080,7 @@ _PREMIUM_TOOLS = frozenset({"whale_alerts", "pnl_leaderboard", "resolution_event
                             "price_levels", "level_hits",  # 0.5.24 (26.11.2026): price prediction
                             "target_vs_stop",  # 0.5.28 (08.12.2026): «Target vs stop»
                             "track_trade", "my_trades", "trade_stats",  # 0.5.29 (08.12.2026): «Track this trade»
-                            "wallet_verdict", "smart_money_vs_price", "weather_today", "weather_forecast",  # 0.5.38 - 0.5.40 (22.12.2026): ready answers
+                            "wallet_verdict", "smart_money_vs_price", "market_brief", "weather_today", "weather_forecast",  # 0.5.38 - 0.5.41 (22.12.2026): ready answers
                             "updown_rounds", "updown_round", "updown_participants"})  # 0.5.37 (15.12.2026): crypto Up/Down
 _HIDE_PREMIUM_WITHOUT_KEY = False  # main() sets it for --http
 
@@ -2166,6 +2175,52 @@ def smart_money_vs_price(
     return data
 
 
+@mcp.tool(title="One market in one call: price, fills, Smart Money, settlement (Premium)",
+          annotations=_read_only("One market in one call: price, fills, Smart Money, settlement (Premium)"))
+def market_brief(
+    market: Annotated[str | int, Field(description=(
+        "Market id, Polymarket market or event slug, polymarket.com URL, or 0x condition id."))],
+) -> dict:
+    """Everything about one Polymarket market in one answer (Premium).
+
+    `summary` says it in words; start from it. `price.live` is the order book
+    now for both outcomes, with the average price a $100, $1,000 and $10,000
+    order would pay before the taker fee. `smart_money` has the wallets and
+    dollars on each side, their average entry (`under_water` = that side costs
+    less now, an older position that went wrong), the biggest holders, and who
+    came in, left or changed sides in 7 days. `status` says whether a result
+    was proposed or disputed, with the latest rule clarification. The side
+    with more Smart Money dollars has won about as often as its price said
+    (`track_record`): describe who is in, do not call it a signal, and leave
+    the decision to the user.
+
+    An event with several markets returns the list of its markets instead.
+
+    Needs an OrcaLayer Premium API key (hosted server: the
+    ``Authorization: Bearer <key>`` header; stdio: ORCALAYER_API_KEY).
+    Without a key the result is a short notice, not an error.
+    """
+    key = _request_api_key()
+    if not key:
+        return _premium_notice("market_brief")
+    ref, several = _resolve_market(market, key)
+    if several:
+        return several
+    try:
+        data = _premium_get(key, f"market/{urllib.parse.quote(ref, safe='')}/brief", {})
+    except ToolError as exc:
+        if "Market not found" in str(exc):
+            raise ToolError(f"No market found for {str(market).strip()!r}. " + _MARKET_ACCEPTED) from None
+        raise
+    if isinstance(data, dict) and isinstance(data.get("market"), dict):
+        data["market"]["url"] = _market_url(data["market"].get("id"), "market_brief")
+        data["market"].pop("polymarket_url", None)
+        for side in ("yes", "no"):
+            for w in ((data.get("smart_money") or {}).get(side) or {}).get("top") or []:
+                w["url"] = _wallet_url(w.get("wallet"), "market_brief")
+    return data
+
+
 @mcp.tool(title="Highest temperature today: what is already decided (Premium)",
           annotations=_read_only("Highest temperature today: what is already decided (Premium)"))
 def weather_today(
@@ -2221,7 +2276,7 @@ def weather_forecast(
     today and the next days, next to the live bid and ask (Premium).
 
     ECMWF and GEFS ensembles corrected at the station the market resolves on;
-    today's maximum is updated by the station's reports. Start from each
+    today's maximum and minimum are updated by the station's reports. Start from each
     city's `summary`. The chances are calibrated, but the market price is
     usually more accurate (`track_record`): present a gap as something to look
     into, never as a reason to trade, and leave the decision to the user.
