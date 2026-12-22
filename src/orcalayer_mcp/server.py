@@ -71,7 +71,10 @@ mcp = FastMCP(
         "only when the user asks) and show the results and whether they beat the "
         "market odds (my_trades, trade_stats). Premium also covers Polymarket's crypto Up/Down "
         "rounds: live rounds, recent results and the record (updown_rounds), one round with its "
-        "Smart Money winners and losers (updown_round) and who trades them (updown_participants). "
+        "Smart Money winners and losers (updown_round) and who trades them (updown_participants), "
+        "and two ready answers: whether a wallet is worth copying, with reasons and a tested label "
+        "(wallet_verdict), and the open markets where Smart Money leans against the price "
+        "(smart_money_vs_price). "
         "Prompts hold ready-made analyses; resources hold the "
         "classification methodology, a glossary and the REST API reference."
     ),
@@ -2063,6 +2066,7 @@ _PREMIUM_TOOLS = frozenset({"whale_alerts", "pnl_leaderboard", "resolution_event
                             "price_levels", "level_hits",  # 0.5.24 (26.11.2026): price prediction
                             "target_vs_stop",  # 0.5.28 (08.12.2026): «Target vs stop»
                             "track_trade", "my_trades", "trade_stats",  # 0.5.29 (08.12.2026): «Track this trade»
+                            "wallet_verdict", "smart_money_vs_price",  # 0.5.38 (22.12.2026): ready answers for agents
                             "updown_rounds", "updown_round", "updown_participants"})  # 0.5.37 (15.12.2026): crypto Up/Down
 _HIDE_PREMIUM_WITHOUT_KEY = False  # main() sets it for --http
 
@@ -2075,6 +2079,86 @@ async def _list_tools_for_caller():
 
 
 mcp._mcp_server.list_tools()(_list_tools_for_caller)
+
+
+# ── ready answers (0.5.38, 22.12.2026) ───────────────────────────────────────
+
+@mcp.tool(title="Should I copy this wallet? Verdict with reasons (Premium)",
+          annotations=_read_only("Should I copy this wallet? Verdict with reasons (Premium)"))
+def wallet_verdict(
+    address: Annotated[str, Field(description="Wallet address (0x...) or Polymarket username.")],
+) -> Any:
+    """Is a Polymarket wallet worth copying: one label with the reasons for and
+    against (Premium).
+
+    The label (strong_record, fair_record, mixed_record, weak_record,
+    not_enough_data) comes from how the wallet's resolved positions of the last
+    60 days did against the prices it paid. With it: its roles (Smart Money, skill badge, bot, market
+    maker, farmer, liquidity provider, under the radar), its record, what a
+    follower 1, 5 or 30 minutes behind it would have made per share, and
+    `validation`: how wallets with each label did afterwards in an
+    out-of-sample test (followers of weak_record wallets lost about 15 cents a
+    share; strong_record ones came out around break-even). Quote the reasons
+    and the validation next to the label. It describes a record; it is not
+    advice to trade.
+
+    Needs an OrcaLayer Premium API key (hosted server: the
+    ``Authorization: Bearer <key>`` header; stdio: ORCALAYER_API_KEY).
+    Without a key the result is a short notice, not an error.
+    """
+    key = _request_api_key()
+    if not key:
+        return _premium_notice("wallet_verdict")
+    ref = _wallet_ref(address)
+    data = _premium_get(key, f"wallet/{urllib.parse.quote(ref, safe='')}/verdict", {})
+    if isinstance(data, dict) and data.get("wallet"):
+        data = {k: v for k, v in data.items() if not k.startswith("_")}
+        data["url"] = _wallet_url(data["wallet"], "wallet_verdict")
+    return data
+
+
+@mcp.tool(title="Smart Money vs price: ranked markets (Premium)",
+          annotations=_read_only("Smart Money vs price: ranked markets (Premium)"))
+def smart_money_vs_price(
+    stance: Annotated[str, Field(description=(
+        '"against" (default) = the Smart Money side is priced below 45 cents, "with" = 45 cents or more, "all".'),
+        json_schema_extra={"enum": ["against", "with", "all"]})] = "against",
+    category: Annotated[str | None, Field(description=(
+        "CRYPTO, POLITICS, SPORTS, ESPORTS, GEOPOLITICS, ECONOMICS, TECH, CULTURE or WEATHER; omit for all."))] = None,
+    min_usd: Annotated[float, Field(description="Minimum Smart Money dollars in the market.")] = 5000,
+    ends_within_hours: Annotated[int | None, Field(description="Only markets that end within this many hours.")] = None,
+    limit: Annotated[int, Field(description="How many markets, 1 to 100 (larger values return 100).")] = 15,
+) -> Any:
+    """Open Polymarket markets where Smart Money dollars lean one way, ranked
+    by the gap to the price (Premium).
+
+    Per market: the side with more Smart Money dollars, its share of them, that
+    side's price, wallets and dollars on both sides, their average entry and
+    the change over 24 hours. `entry_state: under_water` means the side is now
+    cheaper than these wallets paid: an older position that went wrong, not a
+    fresh view. `track_record` says how often such sides won next to the chance
+    their price gave them; quote it whenever you present the list, because so
+    far the two are close and a gap is not a signal on its own.
+
+    Needs an OrcaLayer Premium API key (hosted server: the
+    ``Authorization: Bearer <key>`` header; stdio: ORCALAYER_API_KEY).
+    Without a key the result is a short notice, not an error.
+    """
+    key = _request_api_key()
+    if not key:
+        return _premium_notice("smart_money_vs_price")
+    st = str(stance or "against").strip().lower()
+    if st not in ("against", "with", "all"):
+        raise ToolError('stance must be "against", "with" or "all".')
+    data = _premium_get(key, "markets/smart-money-vs-price", {
+        "stance": st, "category": _category(category), "min_usd": max(0, min_usd),
+        "ends_within_hours": max(1, int(ends_within_hours)) if ends_within_hours else None,
+        "limit": max(1, min(int(limit), 100)),
+    })
+    if isinstance(data, dict):
+        for m in data.get("markets") or []:
+            m["url"] = _market_url(m.get("market_id"), "smart_money_vs_price")
+    return data
 
 
 # ── prompts ──────────────────────────────────────────────────────────────────

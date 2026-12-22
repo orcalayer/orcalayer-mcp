@@ -46,9 +46,11 @@ Python SDK and exposes nineteen tools (eighteen read-only; track_trade writes to
 | `trade_stats` | Do you beat the market? Actual vs expected, the market's 90% range, edge | Premium |
 | `updown_rounds` | Crypto Up/Down (BTC / ETH / SOL / XRP, 5 min to daily): live round, recent results, Smart Money lean and the record | Premium |
 | `updown_round` | One Up/Down round: result, Smart Money winners and losers, who made the volume, Polymarket's Up price path | Premium |
+| `wallet_verdict` | Is this wallet worth copying: one label with reasons for and against, roles, a copy check and the out-of-sample test of the label | Premium |
+| `smart_money_vs_price` | Open markets where Smart Money dollars lean against the price: average entry, 24 h change and the track record of such markets | Premium |
 | `updown_participants` | Who trades Up/Down (market makers, directional bots, Smart Money, others) and who makes money, no addresses | Premium |
 
-Public tools work anonymously. `whale_alerts`, `pnl_leaderboard`, `resolution_events`, `price_levels`, `level_hits`, `target_vs_stop`, `track_trade`, `my_trades`, `trade_stats`, `updown_rounds`, `updown_round` and `updown_participants` need a Premium API key
+Public tools work anonymously. `whale_alerts`, `pnl_leaderboard`, `resolution_events`, `price_levels`, `level_hits`, `target_vs_stop`, `track_trade`, `my_trades`, `trade_stats`, `updown_rounds`, `updown_round`, `updown_participants`, `wallet_verdict` and `smart_money_vs_price` need a Premium API key
 ([get one](https://orcalayer.com/pricing)): on the hosted server send it as the
 `Authorization: Bearer <key>` request header (clients that support request
 headers for a connector), on the local server set the `ORCALAYER_API_KEY`
@@ -125,7 +127,7 @@ Add this to your `claude_desktop_config.json`
 }
 ```
 
-The public tools work as-is. For the Premium tools (`whale_alerts`, `pnl_leaderboard`, `resolution_events`, `price_levels`, `level_hits`, `target_vs_stop`, `track_trade`, `my_trades`, `trade_stats`, `updown_rounds`, `updown_round`, `updown_participants`), add your
+The public tools work as-is. For the Premium tools (`whale_alerts`, `pnl_leaderboard`, `resolution_events`, `price_levels`, `level_hits`, `target_vs_stop`, `track_trade`, `my_trades`, `trade_stats`, `updown_rounds`, `updown_round`, `updown_participants`, `wallet_verdict`, `smart_money_vs_price`), add your
 API key ([get one](https://orcalayer.com/pricing)):
 
 ```json
