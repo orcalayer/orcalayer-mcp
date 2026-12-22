@@ -76,7 +76,7 @@ mcp = FastMCP(
         "(wallet_verdict), one market in one call with live prices, fills, Smart Money by side and settlement "
         "(market_brief), and the open markets where Smart Money leans against the price "
         "(smart_money_vs_price); and what is already decided in today's highest-temperature markets "
-        "(weather_today), the forecast chance of every temperature bucket for today and the next days (weather_forecast). "
+        "(weather_today), the forecast chance of every temperature bucket for today and the next days (weather_forecast), the same for Kalshi's daily high and low markets in 11 US cities (kalshi_weather_forecast). "
         "Prompts hold ready-made analyses; resources hold the "
         "classification methodology, a glossary and the REST API reference."
     ),
@@ -1269,11 +1269,13 @@ def isw_frontline(
 
 _WEATHER_NOTE = (
     "Daily highest / lowest temperature markets on Polymarket. observed_* = the resolution station's readings so far today "
-    "(local date); buckets = the market's outcome ranges with their YES price (≈ the market's chance). ensemble = the spread of a "
-    "51-member weather-model ensemble for that day's value. Temperatures in °C unless a bucket names °F."
+    "(local date); buckets = the market's outcome ranges with their YES price (≈ the market's chance). forecast = OrcaLayer's "
+    "forecast (ECMWF and GEFS ensembles corrected at the station, today updated by its reports): the most likely bucket with its chance, and the 80% range. The market is usually "
+    "more accurate, so a difference is a question, not a signal. Temperatures in °C unless a bucket names °F."
 )
 
 
+_KALSHI_CITIES = ("nyc", "chicago", "los-angeles", "miami", "austin", "denver", "houston", "dallas", "atlanta", "san-francisco", "seattle")
 _CITY_ALIAS = {"new york": "nyc", "new york city": "nyc", "new-york": "nyc", "ny": "nyc", "la": "los-angeles", "sf": "san-francisco", "hk": "hong-kong"}
 
 
@@ -1303,7 +1305,7 @@ def weather_markets(
     Without a city: every city with open highest / lowest temperature markets — local time, current and today's highest
     reading, the market's favourite bucket and its price, volume. With a city: today's readings and conditions at the
     resolution station, yesterday's extremes, when the daily high usually happens, this month's climate normals, each open
-    market's buckets with prices and the weather-model ensemble spread, and the largest current positions.
+    market's buckets with prices and the forecast's most likely bucket, and the largest current positions.
     """
     src = _utm_source()
     if not city:
@@ -1325,13 +1327,14 @@ def weather_markets(
     markets = []
     for e in d.get("events") or []:
         bs = sorted(e.get("buckets") or [], key=lambda b: -(_num(b.get("yes")) or 0))
-        ens = e.get("ensemble_spread") or {}
+        sp, fav = e.get("ensemble_spread") or {}, max((b for b in e.get("buckets") or [] if b.get("model") is not None), key=lambda b: b["model"], default=None)
         markets.append({"title": e.get("title"), "date": e.get("date_local"), "kind": e.get("kind"),
                         "volume_usd": _num(e.get("volume")),
                         "buckets": [{"bucket": b.get("bucket"), "price_yes": _num(b.get("yes")), "volume_usd": _num(b.get("volume")),
                                      "url": _market_url(b.get("market_id"), "weather_markets", src)} for b in bs[:6]],
                         "buckets_total": len(bs),
-                        "ensemble": {k: ens.get(k) for k in ("n", "p10", "p90", "min", "max")} if ens else None})
+                        "forecast": {"most_likely_bucket": fav.get("bucket"), "chance": _num(fav.get("model")),
+                                     "range_80_c": [round(sp[k], 1) for k in ("p10", "p90")] if sp.get("p10") is not None and sp.get("p90") is not None else None} if fav else None})
     try:
         smart = (_client_for(None)._get(f"weather/city/{slug}/smart", {}).get("traders") or [])
     except OrcaLayerError:
@@ -2080,7 +2083,7 @@ _PREMIUM_TOOLS = frozenset({"whale_alerts", "pnl_leaderboard", "resolution_event
                             "price_levels", "level_hits",  # 0.5.24 (26.11.2026): price prediction
                             "target_vs_stop",  # 0.5.28 (08.12.2026): «Target vs stop»
                             "track_trade", "my_trades", "trade_stats",  # 0.5.29 (08.12.2026): «Track this trade»
-                            "wallet_verdict", "smart_money_vs_price", "market_brief", "weather_today", "weather_forecast",  # 0.5.38 - 0.5.41 (22.12.2026): ready answers
+                            "wallet_verdict", "smart_money_vs_price", "market_brief", "weather_today", "weather_forecast", "kalshi_weather_forecast",  # 0.5.38 - 0.5.42 (22.12.2026): ready answers
                             "updown_rounds", "updown_round", "updown_participants"})  # 0.5.37 (15.12.2026): crypto Up/Down
 _HIDE_PREMIUM_WITHOUT_KEY = False  # main() sets it for --http
 
@@ -2299,6 +2302,44 @@ def weather_forecast(
                 b["url"] = _market_url(b.get("market_id"), "weather_forecast")
                 b.pop("polymarket_url", None)
     return data
+
+
+@mcp.tool(title="Kalshi temperature markets: the chance of every degree (Premium)",
+          annotations=_read_only("Kalshi temperature markets: the chance of every degree (Premium)"))
+def kalshi_weather_forecast(
+    city: Annotated[str | None, Field(description=(
+        "nyc, chicago, los-angeles, miami, austin, denver, houston, dallas, atlanta, san-francisco or seattle; several separated by commas. Omit for all 11."))] = None,
+    day: Annotated[str, Field(description="Local day at the station: today, tomorrow, day2 (the day after) or all.",
+                              json_schema_extra={"enum": ["today", "tomorrow", "day2", "all"]})] = "today",
+    kind: Annotated[str, Field(description="highest or lowest temperature of the day, or all.",
+                               json_schema_extra={"enum": ["highest", "lowest", "all"]})] = "highest",
+) -> Any:
+    """The chance of every whole degree Fahrenheit of the official daily high or
+    low, for Kalshi's temperature markets in 11 US cities (Premium).
+
+    For the station each Kalshi market names, which can differ from
+    Polymarket's. Add up `degrees` for the user's range: "58 to 59" is the
+    chance of 58 plus 59. Start from each city's `summary`; `track_record`
+    says how such chances did. No Kalshi prices: ask the user for theirs. A
+    market price is usually more accurate than any single forecast, so present
+    a difference as something to look into, never as a reason to trade.
+    For Polymarket's temperature markets use weather_forecast.
+
+    Needs an OrcaLayer Premium API key (hosted server: the
+    ``Authorization: Bearer <key>`` header; stdio: ORCALAYER_API_KEY).
+    Without a key the result is a short notice, not an error.
+    """
+    key = _request_api_key()
+    if not key:
+        return _premium_notice("kalshi_weather_forecast")
+    d, k = str(day or "today").strip().lower(), str(kind or "highest").strip().lower()
+    if d not in ("today", "tomorrow", "day2", "all") or k not in ("highest", "lowest", "all"):
+        raise ToolError("day must be today, tomorrow, day2 or all; kind must be highest, lowest or all.")
+    names = [re.sub(r"[^a-z0-9]+", "-", _CITY_ALIAS.get(c.strip().lower(), c.strip().lower())).strip("-") for c in str(city or "").split(",") if c.strip()]
+    unknown = [n for n in names if n not in _KALSHI_CITIES]
+    if unknown:
+        raise ToolError(f"No Kalshi temperature forecast for {', '.join(unknown)}. Cities: {', '.join(_KALSHI_CITIES)}.")
+    return _premium_get(key, "weather/kalshi/forecast", {"day": d, "kind": k, "city": ",".join(names) or None})
 
 
 # ── prompts ──────────────────────────────────────────────────────────────────

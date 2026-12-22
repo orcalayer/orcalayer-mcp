@@ -34,7 +34,7 @@ Python SDK and exposes nineteen tools (eighteen read-only; track_trade writes to
 | `markets` | Track smart money flows: search markets and see how many Smart Money wallets hold each side | No |
 | `market_consensus` | Smart-money consensus on one market vs its price (head-count + capital-weighted) | No |
 | `isw_frontline` | Ukraine territory markets vs the ISW frontline map: threat, control, coverage, distance to the front, events | No |
-| `weather_markets` | Daily temperature markets: live station readings, bucket prices, model ensemble, largest positions | No |
+| `weather_markets` | Daily temperature markets: live station readings, bucket prices, the forecast's most likely bucket, largest positions | No |
 | `whale_alerts` | Real-time alerts on profitable wallets: live feed of smart-whale trades | Premium |
 | `pnl_leaderboard` | Wallets ranked by realized P&L over the last 7 or 30 days (any window since June 2026) | Premium |
 | `resolution_events` | Markets just proposed, disputed, resolved (with the winner) or reopened | Premium |
@@ -51,9 +51,10 @@ Python SDK and exposes nineteen tools (eighteen read-only; track_trade writes to
 | `smart_money_vs_price` | Open markets where Smart Money dollars lean against the price: average entry, 24 h change and the track record of such markets | Premium |
 | `weather_today` | Today's highest-temperature markets: maximum so far at the resolution station, buckets already out, chance the maximum stays, live bid / ask | Premium |
 | `weather_forecast` | The chance of every temperature bucket today and the next days, all cities or one: ECMWF + GEFS corrected at the resolution station, most likely bucket, 80% range, live bid / ask | Premium |
+| `kalshi_weather_forecast` | Kalshi's daily temperature markets in 11 US cities: the chance of every whole degree of the official high and low, most likely range, 80% range | Premium |
 | `updown_participants` | Who trades Up/Down (market makers, directional bots, Smart Money, others) and who makes money, no addresses | Premium |
 
-Public tools work anonymously. `whale_alerts`, `pnl_leaderboard`, `resolution_events`, `price_levels`, `level_hits`, `target_vs_stop`, `track_trade`, `my_trades`, `trade_stats`, `updown_rounds`, `updown_round`, `updown_participants`, `wallet_verdict`, `market_brief`, `smart_money_vs_price`, `weather_today` and `weather_forecast` need a Premium API key
+Public tools work anonymously. `whale_alerts`, `pnl_leaderboard`, `resolution_events`, `price_levels`, `level_hits`, `target_vs_stop`, `track_trade`, `my_trades`, `trade_stats`, `updown_rounds`, `updown_round`, `updown_participants`, `wallet_verdict`, `market_brief`, `smart_money_vs_price`, `weather_today`, `weather_forecast` and `kalshi_weather_forecast` need a Premium API key
 ([get one](https://orcalayer.com/pricing)): on the hosted server send it as the
 `Authorization: Bearer <key>` request header (clients that support request
 headers for a connector), on the local server set the `ORCALAYER_API_KEY`
@@ -130,7 +131,7 @@ Add this to your `claude_desktop_config.json`
 }
 ```
 
-The public tools work as-is. For the Premium tools (`whale_alerts`, `pnl_leaderboard`, `resolution_events`, `price_levels`, `level_hits`, `target_vs_stop`, `track_trade`, `my_trades`, `trade_stats`, `updown_rounds`, `updown_round`, `updown_participants`, `wallet_verdict`, `market_brief`, `smart_money_vs_price`, `weather_today`, `weather_forecast`), add your
+The public tools work as-is. For the Premium tools (`whale_alerts`, `pnl_leaderboard`, `resolution_events`, `price_levels`, `level_hits`, `target_vs_stop`, `track_trade`, `my_trades`, `trade_stats`, `updown_rounds`, `updown_round`, `updown_participants`, `wallet_verdict`, `market_brief`, `smart_money_vs_price`, `weather_today`, `weather_forecast`, `kalshi_weather_forecast`), add your
 API key ([get one](https://orcalayer.com/pricing)):
 
 ```json
