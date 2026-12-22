@@ -75,7 +75,7 @@ mcp = FastMCP(
         "and ready answers: whether a wallet is worth copying, with reasons and a tested label "
         "(wallet_verdict), and the open markets where Smart Money leans against the price "
         "(smart_money_vs_price); and what is already decided in today's highest-temperature markets "
-        "(weather_today). "
+        "(weather_today), the forecast chance of every temperature bucket for today and the next days (weather_forecast). "
         "Prompts hold ready-made analyses; resources hold the "
         "classification methodology, a glossary and the REST API reference."
     ),
@@ -1265,8 +1265,12 @@ _WEATHER_NOTE = (
 )
 
 
+_CITY_ALIAS = {"new york": "nyc", "new york city": "nyc", "new-york": "nyc", "ny": "nyc", "la": "los-angeles", "sf": "san-francisco", "hk": "hong-kong"}
+
+
 def _weather_slug(city: str) -> str:
     q = str(city).strip().lower()
+    q = _CITY_ALIAS.get(q, q)
     rows = _anon_get("weather/cities").get("cities") or []
     for r in rows:
         if q in ((r.get("slug") or "").lower(), (r.get("name") or "").lower()):
@@ -1275,7 +1279,7 @@ def _weather_slug(city: str) -> str:
     for r in rows:
         if q2 == (r.get("slug") or "") or q2.replace("-", "") == re.sub(r"[^a-z0-9]", "", (r.get("name") or "").lower()):
             return r["slug"]
-    raise ToolError(f"{city!r} has no temperature markets. Cities: {', '.join(sorted(r.get('slug') for r in rows if r.get('slug')))}.")
+    raise ToolError(f"{str(city).strip()!r} has no temperature markets. Cities: {', '.join(sorted(r.get('slug') for r in rows if r.get('slug')))}.")
 
 
 @mcp.tool(title="Weather temperature markets", annotations=_read_only("Weather temperature markets"))
@@ -2067,7 +2071,7 @@ _PREMIUM_TOOLS = frozenset({"whale_alerts", "pnl_leaderboard", "resolution_event
                             "price_levels", "level_hits",  # 0.5.24 (26.11.2026): price prediction
                             "target_vs_stop",  # 0.5.28 (08.12.2026): «Target vs stop»
                             "track_trade", "my_trades", "trade_stats",  # 0.5.29 (08.12.2026): «Track this trade»
-                            "wallet_verdict", "smart_money_vs_price", "weather_today",  # 0.5.38 / 0.5.39 (22.12.2026): ready answers
+                            "wallet_verdict", "smart_money_vs_price", "weather_today", "weather_forecast",  # 0.5.38 - 0.5.40 (22.12.2026): ready answers
                             "updown_rounds", "updown_round", "updown_participants"})  # 0.5.37 (15.12.2026): crypto Up/Down
 _HIDE_PREMIUM_WITHOUT_KEY = False  # main() sets it for --http
 
@@ -2176,12 +2180,12 @@ def weather_today(
     station the market resolves on, the buckets that are already out, the
     chance that the maximum stays in its bucket and live bid / ask (Premium).
 
-    Station facts and the station's own history, not a forecast. `market_view:
+    Station facts and the station's own history, not a forecast (that is weather_forecast). `market_view:
     expects_higher` means the market does not believe the maximum will hold:
     trust the market there (in the test the maximum then held about 10% of the
     time), and say so. `track_record` has the checks; quote it with a chance.
-    Hong Kong is not covered. For forecasts, coming days and holders use
-    weather_markets.
+    Hong Kong is not covered. For the chance of every bucket and coming days use
+    weather_forecast; for holders weather_markets.
 
     Needs an OrcaLayer Premium API key (hosted server: the
     ``Authorization: Bearer <key>`` header; stdio: ORCALAYER_API_KEY).
@@ -2200,6 +2204,46 @@ def weather_today(
     if st not in ("all", "decided", "almost_decided", "likely", "open", "too_early"):
         raise ToolError("status must be all, decided, almost_decided, likely, open or too_early.")
     return _premium_get(key, "weather/today", {"status": st, "limit": max(1, min(int(limit), 60))})
+
+
+@mcp.tool(title="Temperature forecast: the chance of every bucket (Premium)",
+          annotations=_read_only("Temperature forecast: the chance of every bucket (Premium)"))
+def weather_forecast(
+    city: Annotated[str | None, Field(description=(
+        "City name or slug, or several separated by commas, e.g. London or nyc, tokyo. Omit for every city."))] = None,
+    day: Annotated[str, Field(description="Local day at the station: today, tomorrow, day2 (the day after) or all.",
+                              json_schema_extra={"enum": ["today", "tomorrow", "day2", "all"]})] = "today",
+    kind: Annotated[str, Field(description="highest or lowest temperature of the day, or all.",
+                               json_schema_extra={"enum": ["highest", "lowest", "all"]})] = "highest",
+    min_chance: Annotated[float, Field(description="Leave out buckets with a smaller chance, 0 to 1.", ge=0, le=1)] = 0.03,
+) -> Any:
+    """The chance of every temperature bucket on Polymarket's weather markets,
+    today and the next days, next to the live bid and ask (Premium).
+
+    ECMWF and GEFS ensembles corrected at the station the market resolves on;
+    today's maximum is updated by the station's reports. Start from each
+    city's `summary`. The chances are calibrated, but the market price is
+    usually more accurate (`track_record`): present a gap as something to look
+    into, never as a reason to trade, and leave the decision to the user.
+
+    Needs an OrcaLayer Premium API key (hosted server: the
+    ``Authorization: Bearer <key>`` header; stdio: ORCALAYER_API_KEY).
+    Without a key the result is a short notice, not an error.
+    """
+    key = _request_api_key()
+    if not key:
+        return _premium_notice("weather_forecast")
+    d, k = str(day or "today").strip().lower(), str(kind or "highest").strip().lower()
+    if d not in ("today", "tomorrow", "day2", "all") or k not in ("highest", "lowest", "all"):
+        raise ToolError("day must be today, tomorrow, day2 or all; kind must be highest, lowest or all.")
+    slugs = ",".join(_weather_slug(c) for c in str(city or "").split(",") if c.strip())
+    data = _premium_get(key, "weather/forecast", {"day": d, "kind": k, "city": slugs or None, "min_chance": max(0.0, min(float(min_chance), 1.0))})
+    if isinstance(data, dict):
+        for f in data.get("forecasts") or []:
+            for b in f.get("buckets") or []:
+                b["url"] = _market_url(b.get("market_id"), "weather_forecast")
+                b.pop("polymarket_url", None)
+    return data
 
 
 # ── prompts ──────────────────────────────────────────────────────────────────
