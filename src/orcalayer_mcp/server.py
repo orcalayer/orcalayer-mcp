@@ -72,9 +72,10 @@ mcp = FastMCP(
         "market odds (my_trades, trade_stats). Premium also covers Polymarket's crypto Up/Down "
         "rounds: live rounds, recent results and the record (updown_rounds), one round with its "
         "Smart Money winners and losers (updown_round) and who trades them (updown_participants), "
-        "and two ready answers: whether a wallet is worth copying, with reasons and a tested label "
+        "and ready answers: whether a wallet is worth copying, with reasons and a tested label "
         "(wallet_verdict), and the open markets where Smart Money leans against the price "
-        "(smart_money_vs_price). "
+        "(smart_money_vs_price); and what is already decided in today's highest-temperature markets "
+        "(weather_today). "
         "Prompts hold ready-made analyses; resources hold the "
         "classification methodology, a glossary and the REST API reference."
     ),
@@ -2066,7 +2067,7 @@ _PREMIUM_TOOLS = frozenset({"whale_alerts", "pnl_leaderboard", "resolution_event
                             "price_levels", "level_hits",  # 0.5.24 (26.11.2026): price prediction
                             "target_vs_stop",  # 0.5.28 (08.12.2026): «Target vs stop»
                             "track_trade", "my_trades", "trade_stats",  # 0.5.29 (08.12.2026): «Track this trade»
-                            "wallet_verdict", "smart_money_vs_price",  # 0.5.38 (22.12.2026): ready answers for agents
+                            "wallet_verdict", "smart_money_vs_price", "weather_today",  # 0.5.38 / 0.5.39 (22.12.2026): ready answers
                             "updown_rounds", "updown_round", "updown_participants"})  # 0.5.37 (15.12.2026): crypto Up/Down
 _HIDE_PREMIUM_WITHOUT_KEY = False  # main() sets it for --http
 
@@ -2159,6 +2160,46 @@ def smart_money_vs_price(
         for m in data.get("markets") or []:
             m["url"] = _market_url(m.get("market_id"), "smart_money_vs_price")
     return data
+
+
+@mcp.tool(title="Highest temperature today: what is already decided (Premium)",
+          annotations=_read_only("Highest temperature today: what is already decided (Premium)"))
+def weather_today(
+    city: Annotated[str | None, Field(description=(
+        "City name or slug, e.g. London, nyc, los-angeles: every bucket of that city. Omit for all cities."))] = None,
+    status: Annotated[str, Field(description=(
+        "All-cities list only: all, decided, almost_decided (0.95+), likely (0.80+), open or too_early."),
+        json_schema_extra={"enum": ["all", "decided", "almost_decided", "likely", "open", "too_early"]})] = "all",
+    limit: Annotated[int, Field(description="All-cities list only: how many cities, 1 to 60.")] = 20,
+) -> Any:
+    """Polymarket highest-temperature markets today: the maximum so far at the
+    station the market resolves on, the buckets that are already out, the
+    chance that the maximum stays in its bucket and live bid / ask (Premium).
+
+    Station facts and the station's own history, not a forecast. `market_view:
+    expects_higher` means the market does not believe the maximum will hold:
+    trust the market there (in the test the maximum then held about 10% of the
+    time), and say so. `track_record` has the checks; quote it with a chance.
+    Hong Kong is not covered. For forecasts, coming days and holders use
+    weather_markets.
+
+    Needs an OrcaLayer Premium API key (hosted server: the
+    ``Authorization: Bearer <key>`` header; stdio: ORCALAYER_API_KEY).
+    Without a key the result is a short notice, not an error.
+    """
+    key = _request_api_key()
+    if not key:
+        return _premium_notice("weather_today")
+    if city and str(city).strip():
+        data = _premium_get(key, f"weather/city/{_weather_slug(city)}/today", {})
+        if isinstance(data, dict):
+            for b in data.get("buckets") or []:
+                b["url"] = _market_url(b.get("market_id"), "weather_today")
+        return data
+    st = str(status or "all").strip().lower()
+    if st not in ("all", "decided", "almost_decided", "likely", "open", "too_early"):
+        raise ToolError("status must be all, decided, almost_decided, likely, open or too_early.")
+    return _premium_get(key, "weather/today", {"status": st, "limit": max(1, min(int(limit), 60))})
 
 
 # ── prompts ──────────────────────────────────────────────────────────────────
