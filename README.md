@@ -51,7 +51,7 @@ Python SDK and exposes nineteen tools (eighteen read-only; track_trade writes to
 | `smart_money_vs_price` | Open markets where Smart Money dollars lean against the price: average entry, 24 h change and the track record of such markets | Premium |
 | `weather_today` | Today's highest-temperature markets: maximum so far at the resolution station, buckets already out, chance the maximum stays, live bid / ask | Premium |
 | `weather_forecast` | The chance of every temperature bucket today and the next days, all cities or one: ECMWF + GEFS corrected at the resolution station, most likely bucket, 80% range, live bid / ask | Premium |
-| `kalshi_weather_forecast` | Kalshi's daily temperature markets in 11 US cities: the chance of every whole degree of the official high and low, most likely range, 80% range | Premium |
+| `kalshi_weather_forecast` | Kalshi's daily temperature markets in 25 US cities: the chance of every whole degree of the official high and low, most likely range, 80% range | Premium |
 | `updown_participants` | Who trades Up/Down (market makers, directional bots, Smart Money, others) and who makes money, no addresses | Premium |
 
 Public tools work anonymously. `whale_alerts`, `pnl_leaderboard`, `resolution_events`, `price_levels`, `level_hits`, `target_vs_stop`, `track_trade`, `my_trades`, `trade_stats`, `updown_rounds`, `updown_round`, `updown_participants`, `wallet_verdict`, `market_brief`, `smart_money_vs_price`, `weather_today`, `weather_forecast` and `kalshi_weather_forecast` need a Premium API key

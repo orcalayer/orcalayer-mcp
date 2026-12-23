@@ -76,7 +76,7 @@ mcp = FastMCP(
         "(wallet_verdict), one market in one call with live prices, fills, Smart Money by side and settlement "
         "(market_brief), and the open markets where Smart Money leans against the price "
         "(smart_money_vs_price); and what is already decided in today's highest-temperature markets "
-        "(weather_today), the forecast chance of every temperature bucket for today and the next days (weather_forecast), the same for Kalshi's daily high and low markets in 11 US cities (kalshi_weather_forecast). "
+        "(weather_today), the forecast chance of every temperature bucket for today and the next days (weather_forecast), the same for Kalshi's daily high and low markets in 25 US cities (kalshi_weather_forecast). "
         "Prompts hold ready-made analyses; resources hold the "
         "classification methodology, a glossary and the REST API reference."
     ),
@@ -1275,8 +1275,10 @@ _WEATHER_NOTE = (
 )
 
 
-_KALSHI_CITIES = ("nyc", "chicago", "los-angeles", "miami", "austin", "denver", "houston", "dallas", "atlanta", "san-francisco", "seattle")
-_CITY_ALIAS = {"new york": "nyc", "new york city": "nyc", "new-york": "nyc", "ny": "nyc", "la": "los-angeles", "sf": "san-francisco", "hk": "hong-kong"}
+_KALSHI_CITIES = ("nyc", "chicago", "los-angeles", "miami", "austin", "denver", "houston", "dallas", "atlanta", "san-francisco", "seattle",
+                  "philadelphia", "boston", "washington-dc", "las-vegas", "phoenix", "minneapolis", "new-orleans", "oklahoma-city", "san-antonio", "san-diego", "louisville", "newark", "trenton", "orlando")
+_CITY_ALIAS = {"new york": "nyc", "new york city": "nyc", "new-york": "nyc", "ny": "nyc", "la": "los-angeles", "sf": "san-francisco", "hk": "hong-kong",
+               "washington": "washington-dc", "dc": "washington-dc", "vegas": "las-vegas", "philly": "philadelphia", "nola": "new-orleans", "okc": "oklahoma-city"}
 
 
 def _weather_slug(city: str) -> str:
@@ -2308,14 +2310,14 @@ def weather_forecast(
           annotations=_read_only("Kalshi temperature markets: the chance of every degree (Premium)"))
 def kalshi_weather_forecast(
     city: Annotated[str | None, Field(description=(
-        "nyc, chicago, los-angeles, miami, austin, denver, houston, dallas, atlanta, san-francisco or seattle; several separated by commas. Omit for all 11."))] = None,
+        "A city slug such as nyc, chicago, los-angeles, miami, boston, philadelphia, washington-dc, phoenix or las-vegas; several separated by commas. Omit for all 25."))] = None,
     day: Annotated[str, Field(description="Local day at the station: today, tomorrow, day2 (the day after) or all.",
                               json_schema_extra={"enum": ["today", "tomorrow", "day2", "all"]})] = "today",
     kind: Annotated[str, Field(description="highest or lowest temperature of the day, or all.",
                                json_schema_extra={"enum": ["highest", "lowest", "all"]})] = "highest",
 ) -> Any:
     """The chance of every whole degree Fahrenheit of the official daily high or
-    low, for Kalshi's temperature markets in 11 US cities (Premium).
+    low, for Kalshi's temperature markets in 25 US cities (Premium).
 
     For the station each Kalshi market names, which can differ from
     Polymarket's. Add up `degrees` for the user's range: "58 to 59" is the
