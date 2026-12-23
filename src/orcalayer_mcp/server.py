@@ -2463,10 +2463,16 @@ tokens bought minus tokens sold, dollars paid minus dollars received. When the
 market resolves, the result is what the remaining tokens pay out minus the net
 dollars put in; a minted and merged full set cancels out at settlement. A
 market is a win when that result, after the exchange's fee, is above zero, and
-total P&L is the sum over resolved markets only (markets settled 50/50 or at a
-last fair price stay out). For a settled market this gives the
-same total as first-in, first-out lot accounting: lot order changes when
-profit is recognised, not how much.
+total P&L is the sum over resolved markets only. For a settled market this
+gives the same total as first-in, first-out lot accounting: lot order changes
+when profit is recognised, not how much.
+
+A market's outcome is read from its on-chain resolution, including what it
+actually paid out: a market settled 50/50, or split in any other proportion,
+counts at that payout like any other resolved market. Without an on-chain
+record the market's final price on Polymarket is used. There is no such record
+for markets settled before March 2026, so those settled 50/50 or at a last fair
+price stay out of the ranking.
 
 ## Polymarket's numbers, and what OrcaLayer counts beyond them
 - The lifetime P&L headline on a wallet page is Polymarket's figure; OrcaLayer
