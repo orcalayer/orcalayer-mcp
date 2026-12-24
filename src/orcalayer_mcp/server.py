@@ -76,7 +76,7 @@ mcp = FastMCP(
         "(wallet_verdict), one market in one call with live prices, fills, Smart Money by side and settlement "
         "(market_brief), and the open markets where Smart Money leans against the price "
         "(smart_money_vs_price); and what is already decided in today's highest-temperature markets "
-        "(weather_today), the forecast chance of every temperature bucket for today and the next days (weather_forecast), the same for Kalshi's daily high and low markets in 25 US cities (kalshi_weather_forecast). "
+        "(weather_today), the forecast chance of every temperature bucket for today and the next days (weather_forecast), the same for Kalshi's daily high and low markets in 25 US cities (kalshi_weather_forecast), and our own chance for one Bitcoin or Ethereum price question by Kalshi's or Polymarket's settlement rules (price_chance). "
         "Prompts hold ready-made analyses; resources hold the "
         "classification methodology, a glossary and the REST API reference."
     ),
@@ -1728,6 +1728,48 @@ def level_hits(
                       "push": "The same items can be pushed to your server: webhook event level_hit (Premium: up to 20 levels)."}}
 
 
+@mcp.tool(title="Bitcoin / Ethereum: the chance of one price question (Premium)",
+          annotations=_read_only("Bitcoin / Ethereum: the chance of one price question (Premium)"))
+def price_chance(
+    type: Annotated[str, Field(description=(
+        '"at_time" (above / below a price at a moment), "range" (between two prices at a moment), "touch" (how high / how low: reaches a '
+        'price by the deadline) or "before" (the lower price is reached before the upper one).'), json_schema_extra={"enum": ["at_time", "range", "touch", "before"]})],
+    deadline: Annotated[str, Field(description='A New York day "YYYY-MM-DD" or an ISO time with its zone, e.g. "2026-12-31T22:00:00Z" (5 pm in New York).')],
+    asset: Annotated[str, Field(description='"BTC" or "ETH".', json_schema_extra={"enum": ["BTC", "ETH"]})] = "BTC",
+    level: Annotated[float | None, Field(description="at_time and touch: the price in dollars.")] = None,
+    low: Annotated[float | None, Field(description="range and before: the lower price.")] = None,
+    high: Annotated[float | None, Field(description="range and before: the upper price.")] = None,
+    side: Annotated[str, Field(description='at_time: "above" or "below".', json_schema_extra={"enum": ["above", "below"]})] = "above",
+    rule: Annotated[str, Field(description='Whose settlement rules: "kalshi" or "polymarket".', json_schema_extra={"enum": ["kalshi", "polymarket"]})] = "kalshi",
+    opened: Annotated[str | None, Field(description="touch and before: the day the market opened (YYYY-MM-DD), to see whether a price was already reached.")] = None,
+) -> Any:
+    """OrcaLayer's own chance for one Bitcoin or Ethereum price question, by
+    Kalshi's or Polymarket's settlement rules (Premium).
+
+    Kalshi averages a CF Benchmarks index over a minute; Polymarket reads
+    Binance 1-minute candles, where one trade at the price is enough. `method`
+    says whether the number is our calibrated model or comes from options,
+    which usually run a bit high for big moves. For "before", `parts` has the other two
+    outcomes; if neither price is reached, the market closes as No. When options do not
+    reach the question there is a reason instead of a number: pass it on, do
+    not guess. No Kalshi prices: ask the user for theirs, and present a
+    difference as something to look into, never as a reason to trade. The rules
+    are our summary; the contract terms on Kalshi are the authoritative source:
+    give the user the links in `official_rules` (by kind of market); when the
+    list is empty, send them to "View full rules" on the market's page.
+
+    Needs an OrcaLayer Premium API key (hosted server: the
+    ``Authorization: Bearer <key>`` header; stdio: ORCALAYER_API_KEY).
+    Without a key the result is a short notice, not an error.
+    """
+    key = _request_api_key()
+    if not key:
+        return _premium_notice("price_chance")
+    return _premium_get(key, "price-prediction/chance", {
+        "asset": str(asset or "BTC").strip().upper(), "type": type, "rule": rule, "level": level, "low": low, "high": high,
+        "side": side if type == "at_time" else None, "deadline": deadline, "opened": opened})
+
+
 @mcp.tool(title="Bitcoin / Ethereum target vs stop: which is hit first (Premium)",
           annotations=_read_only("Bitcoin / Ethereum target vs stop: which is hit first (Premium)"))
 def target_vs_stop(
@@ -2097,7 +2139,7 @@ _PREMIUM_TOOLS = frozenset({"whale_alerts", "pnl_leaderboard", "resolution_event
                             "price_levels", "level_hits",  # 0.5.24 (26.11.2026): price prediction
                             "target_vs_stop",  # 0.5.28 (08.12.2026): «Target vs stop»
                             "track_trade", "my_trades", "trade_stats",  # 0.5.29 (08.12.2026): «Track this trade»
-                            "wallet_verdict", "smart_money_vs_price", "market_brief", "weather_today", "weather_forecast", "kalshi_weather_forecast",  # 0.5.38 - 0.5.42 (22.12.2026): ready answers
+                            "wallet_verdict", "smart_money_vs_price", "market_brief", "weather_today", "weather_forecast", "kalshi_weather_forecast", "price_chance",  # 0.5.38 - 0.5.42 (22.12.2026): ready answers
                             "updown_rounds", "updown_round", "updown_participants"})  # 0.5.37 (15.12.2026): crypto Up/Down
 _HIDE_PREMIUM_WITHOUT_KEY = False  # main() sets it for --http
 

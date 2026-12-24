@@ -373,7 +373,7 @@ wheels = [
 
 [[package]]
 name = "orcalayer-mcp"
-version = "0.5.46"
+version = "0.5.47"
 source = { editable = "." }
 dependencies = [
     { name = "mcp" },
