@@ -1604,7 +1604,7 @@ def resolution_events(
     }
 
 
-_PP_LADDERS = ("weekly", "monthly", "year", "daily", "daily_touch")   # 0.5.26: + daily_touch («reach / dip to $X on <day>»)
+_PP_LADDERS = ("weekly", "monthly", "year", "quarterly", "daily", "daily_touch")   # 0.5.26: + daily_touch («reach / dip to $X on <day>»)
 
 
 def _pp_level(x: dict) -> dict:
@@ -1612,11 +1612,13 @@ def _pp_level(x: dict) -> dict:
     g, f = x.get("gap") or {}, x.get("fill") or {}
     return {
         "market_id": x.get("market_id"), "question": x.get("question"), "ladder": x.get("ladder"),
+        "rule": x.get("rule"), "day": x.get("day"), "quarter": x.get("quarter"),       # 0.5.45
         "direction": x.get("direction"), "level": x.get("level"), "deadline": x.get("deadline"),
         "distance_pct": x.get("distance_pct"), "touched": x.get("touched"),
         "polymarket_chance": (x.get("polymarket") or {}).get("chance"),
         "options_chance": (x.get("options") or {}).get("chance"),
         "options_flags": (x.get("options") or {}).get("flags"),
+        "options_computed_until": (x.get("options") or {}).get("computed_until"),
         "gap": g.get("value"), "gap_usual_range": [g.get("usual_low"), g.get("usual_high")],
         "gap_outside_usual": g.get("outside_usual"), "gap_note": g.get("note"),
         "fill_yes": (f.get("yes") or {}).get("avg_price"), "fill_yes_thin": (f.get("yes") or {}).get("thin"),
@@ -1631,7 +1633,7 @@ def _pp_level(x: dict) -> dict:
 def price_levels(
     asset: Annotated[str, Field(description='"BTC" or "ETH".', json_schema_extra={"enum": ["BTC", "ETH"]})] = "BTC",
     ladder: Annotated[list[str] | None, Field(description=(
-        'Any of "weekly", "monthly", "year" (by year end), "daily" (daily close), "daily_touch" '
+        'Any of "weekly", "monthly", "year" (by year end), "quarterly" (one level by each quarter end of the coming year), "daily" (daily close), "daily_touch" '
         '(reach / dip to a level on one day). Omit for all.'))] = None,
     direction: Annotated[str | None, Field(description='"up" (reach) or "down" (dip to). Omit for both.')] = None,
     size_usd: Annotated[float, Field(description="Order size for the fill estimate, USD 100 to 25,000.")] = 1000,
@@ -1646,6 +1648,8 @@ def price_levels(
     NO at your order size with a thin-book flag, the market-maker share of 24h
     volume and Smart money buying over 24h. Chances are 0–1. When the options
     chance is only an estimate, options_flags / gap_note say why and gap is null.
+    When well-quoted options end up to 7 days before a deadline, the chance runs
+    to options_computed_until; for later deadlines it is null, not extrapolated.
     Updated every 15 seconds.
 
     Needs an OrcaLayer Premium API key (hosted server: the
@@ -1733,7 +1737,7 @@ def target_vs_stop(
     calibrated = options volatility (Deribit DVOL) adjusted for the hour of
     the day and for calm / busy / jumpy markets, fitted on 12 months of
     Binance 1-minute data; options_view = the options' own view without that
-    calibration. A level marked at_least is more than 3 typical moves away:
+    calibration. A level marked at_least is more than 3 (BTC) or 6 (ETH) typical moves away:
     far levels are reached more often than any of these models says, so
     treat that chance as a lower bound. BTC and ETH only, windows of 1 to 24
     hours. Market-implied odds, not advice. The same numbers as the Target vs
@@ -1770,7 +1774,7 @@ def target_vs_stop(
         "sigma_window": d.get("sigma_window"), "us_open_in_window": d.get("us_open"), "stale": d.get("stale"),
         "notes": {
             "read": "calibrated is the main answer; options_view is the options' own view for comparison. Chances are 0-1 and add up to 1.",
-            "at_least": "target.at_least / stop.at_least = that level is more than 3 typical moves (sigma_window) away: its chance is a lower bound.",
+            "at_least": "target.at_least / stop.at_least = that level is more than 3 (BTC) or 6 (ETH) typical moves (sigma_window) away: its chance is a lower bound.",
             "us_open": "us_open_in_window = the window includes 13:30-16:30 UTC, when the price moves about twice as much as an average hour.",
             "page": "Try other levels on https://orcalayer.com/bitcoin-price-prediction/trader (Target vs stop, free).",
             "disclaimer": "Market-implied odds, not advice.",
@@ -2326,6 +2330,8 @@ def kalshi_weather_forecast(
     market price is usually more accurate than any single forecast, so present
     a difference as something to look into, never as a reason to trade.
     For Polymarket's temperature markets use weather_forecast.
+    How a market settles is our summary; the contract terms on Kalshi are the
+    authoritative source. Give the user the `official_rules` link of the row.
 
     Needs an OrcaLayer Premium API key (hosted server: the
     ``Authorization: Bearer <key>`` header; stdio: ORCALAYER_API_KEY).
