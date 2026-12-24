@@ -1619,6 +1619,8 @@ def _pp_level(x: dict) -> dict:
         "options_chance": (x.get("options") or {}).get("chance"),
         "options_flags": (x.get("options") or {}).get("flags"),
         "options_computed_until": (x.get("options") or {}).get("computed_until"),
+        "calibrated_chance": (x.get("calibrated") or {}).get("chance"),              # 0.5.46, daily ladders
+        "calibrated_at_least": (x.get("calibrated") or {}).get("at_least"),
         "gap": g.get("value"), "gap_usual_range": [g.get("usual_low"), g.get("usual_high")],
         "gap_outside_usual": g.get("outside_usual"), "gap_note": g.get("note"),
         "fill_yes": (f.get("yes") or {}).get("avg_price"), "fill_yes_thin": (f.get("yes") or {}).get("thin"),
@@ -1638,6 +1640,9 @@ def price_levels(
     direction: Annotated[str | None, Field(description='"up" (reach) or "down" (dip to). Omit for both.')] = None,
     size_usd: Annotated[float, Field(description="Order size for the fill estimate, USD 100 to 25,000.")] = 1000,
     limit: Annotated[int, Field(description="How many levels, 1 to 80 (larger values return 80).")] = 40,
+    day: Annotated[str | None, Field(description=(
+        'Daily ladders only: a New York day "YYYY-MM-DD", or "all" for the noon closes of the whole week. Omit for the '
+        "nearest noon close and today's touch levels."))] = None,
 ) -> Any:
     """Polymarket Bitcoin or Ethereum price-level markets ("Will Bitcoin dip to
     $55,000 by December 31?") with OrcaLayer's numbers (Premium).
@@ -1650,6 +1655,9 @@ def price_levels(
     chance is only an estimate, options_flags / gap_note say why and gap is null.
     When well-quoted options end up to 7 days before a deadline, the chance runs
     to options_computed_until; for later deadlines it is null, not extrapolated.
+    On the daily ladders calibrated_chance is OrcaLayer's own estimate, level with
+    Polymarket on past daily markets, not better; rule says touch (one minute at the
+    price is enough) or close_above (only the price at noon New York time counts).
     Updated every 15 seconds.
 
     Needs an OrcaLayer Premium API key (hosted server: the
@@ -1671,7 +1679,7 @@ def price_levels(
     limit = max(1, min(int(limit), 80))
     data = _premium_get(key, "price-prediction/levels", {
         "asset": a, "ladder": ",".join(lad) or None, "direction": direction or None,
-        "size_usd": min(max(float(size_usd), 100.0), 25000.0)})
+        "size_usd": min(max(float(size_usd), 100.0), 25000.0), "day": (day or "").strip() or None})
     if not isinstance(data, dict) or not isinstance(data.get("levels"), list):
         return data
     rows = [_pp_level(x) for x in data["levels"]]
