@@ -73,7 +73,7 @@ _QUESTIONS = (
 )
 _WITH_KEY = (
     "With an OrcaLayer Premium API key:\n"
-    "- wallets and markets: wallet_verdict (is a wallet worth copying), market_brief (one market in one call), smart_money_vs_price, "
+    "- wallets and markets: wallet_verdict (is a wallet worth copying), backtest_wallets (up to 10 wallets on their resolved positions), market_brief (one market in one call), smart_money_vs_price, "
     "whale_alerts, pnl_leaderboard (7 or 30 days), resolution_events\n"
     "- Bitcoin and Ethereum: price_levels, level_hits, target_vs_stop, price_chance; updown_rounds, updown_round, updown_participants\n"
     "- temperature: weather_today, weather_forecast, kalshi_weather_forecast\n"
@@ -2181,6 +2181,7 @@ _PREMIUM_TOOLS = frozenset({"whale_alerts", "pnl_leaderboard", "resolution_event
                             "price_levels", "level_hits",  # 0.5.24 (26.11.2026): price prediction
                             "target_vs_stop",  # 0.5.28 (08.12.2026): «Target vs stop»
                             "track_trade", "my_trades", "trade_stats",  # 0.5.29 (08.12.2026): «Track this trade»
+                            "backtest_wallets",  # 0.5.53 (25.12.2026): the batch backtest
                             "wallet_verdict", "smart_money_vs_price", "market_brief", "weather_today", "weather_forecast", "kalshi_weather_forecast", "price_chance",  # 0.5.38 - 0.5.42 (22.12.2026): ready answers
                             "updown_rounds", "updown_round", "updown_participants"})  # 0.5.37 (15.12.2026): crypto Up/Down
 # 0.5.50 (25.12.2026, Viktor): wallet_year is listed for everyone, the eighth tool without a key.
@@ -2231,6 +2232,51 @@ def wallet_verdict(
         data = {k: v for k, v in data.items() if not k.startswith("_")}
         data["url"] = _wallet_url(data["wallet"], "wallet_verdict")
     return data
+
+
+@mcp.tool(title="Backtest of wallets: what copying them at an equal stake would have made (Premium)",
+          annotations=_read_only("Backtest of wallets: what copying them at an equal stake would have made (Premium)"))
+def backtest_wallets(
+    addresses: Annotated[list[str], Field(description="1 to 10 wallet addresses (0x...). Get them from leaderboard, pnl_leaderboard or wallet_overview.", min_length=1, max_length=10)],
+    since: Annotated[str | None, Field(description="Only markets the wallet last traded on or after this UTC day, YYYY-MM-DD. Omit for all time.")] = None,
+    until: Annotated[str | None, Field(description="Only markets the wallet last traded on or before this UTC day, YYYY-MM-DD.")] = None,
+    slug_prefix: Annotated[str | None, Field(description='Only markets whose Polymarket slug starts with this, for example "mlb-", "nba-" or "btc-updown-5m".')] = None,
+    stake_usd: Annotated[float, Field(description="copy: the same stake on every position, USD.", ge=1, le=1_000_000)] = 100,
+    slippage_cents: Annotated[float, Field(description="copy: cents added to the wallet's average entry price, 0 to 10.", ge=0, le=10)] = 1,
+) -> Any:
+    """Compare up to 10 Polymarket wallets on their resolved positions (Premium).
+
+    Per wallet: `summary` over the whole selected period (positions held to
+    the end, wins, losses, win rate, P&L after exchange fees, by category) and
+    `copy`: what the same stake on every one of those positions would have
+    made, bought at the wallet's average entry price plus slippage and held
+    until the market resolved, with the largest drawdown by day.
+    pnl_complete = false or fees_complete = false: total_pnl may miss a part,
+    `assumptions` says which. Quote the assumptions next to the numbers: a
+    wallet picked because it did well in this period will look good in it, and
+    past results are not a promise.
+
+    status = computing: a very large wallet is still being counted; call again
+    in half a minute with the same arguments. Each wallet counts as one request
+    of the daily API limit.
+
+    Needs an OrcaLayer Premium API key (hosted server: the
+    ``Authorization: Bearer <key>`` header; stdio: ORCALAYER_API_KEY).
+    Without a key the result is a short notice, not an error.
+    """
+    key = _request_api_key()
+    if not key:
+        return _premium_notice("backtest_wallets")
+    refs = list(dict.fromkeys(str(a).strip().lower() for a in addresses))
+    wrong = [a for a in refs if not _ADDRESS_RE.fullmatch(a)]
+    if not refs or len(refs) > 10 or wrong:
+        raise ToolError("addresses: 1 to 10 wallet addresses, each 0x and 40 hex characters" + (f"; not an address: {wrong[0][:60]}" if wrong else "")
+                        + ". wallet_overview gives the address of a nickname.")
+    data = _premium_call(key, lambda c: c.backtest_batch(refs, since=since or None, until=until or None, slug_prefix=slug_prefix or None, stake_usd=stake_usd, slippage_cents=slippage_cents))
+    for r in data.get("results") or []:
+        if r.get("status") == "ok":
+            r["url"] = _wallet_url(r["address"], "backtest_wallets")
+    return {k: v for k, v in data.items() if not k.startswith("_")}
 
 
 @mcp.tool(title="A wallet's 2026 in review", annotations=_read_only("A wallet's 2026 in review"))
