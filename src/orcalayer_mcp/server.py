@@ -30,6 +30,7 @@ import os
 import re
 import threading
 import urllib.parse
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from importlib.metadata import PackageNotFoundError, version as _pkg_version
 from typing import Annotated, Any, Literal
@@ -40,6 +41,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
+from starlette.datastructures import Headers
 
 from orcalayer import (
     AuthenticationError,
@@ -48,34 +50,42 @@ from orcalayer import (
     WalletComputingError,
 )
 
-mcp = FastMCP(
-    "orcalayer",
-    # 0.5.48: Claude Code loads only the tool names and this text at the start of a session (cut at 2,048 characters before v2.1.296), so it says
-    # first when to use the server and which questions the free tools answer. Keep it under 2,048.
-    instructions=(
-        "Polymarket analytics from OrcaLayer: who trades well, what they hold, and how the best wallets lean next to a market's price. "
-        "Read-only, from public blockchain trades.\n\n"
-        "Use it when a question is about Polymarket or prediction-market odds, a Polymarket trader or wallet (0x address or nickname), "
-        "what Smart Money thinks about an event, Ukraine territory markets, or daily temperature markets.\n\n"
-        "Works without an account:\n"
-        "- \"Who are the most profitable Polymarket traders in politics?\" leaderboard\n"
-        "- \"How good is this trader, and what do they hold now?\" wallet_overview, then wallet_positions\n"
-        "- \"How did this trader do in 2026?\" wallet_year\n"
-        "- \"What does Smart Money think about a Fed rate cut?\" markets finds the market by topic, market_consensus compares the wallets with its price\n"
-        "- \"Which markets have the most Smart Money wallets?\" markets\n"
-        "- \"Which Ukrainian cities are closest to the front line?\" isw_frontline\n"
-        "- \"How warm is it in New York today, and how is that market priced?\" weather_markets\n"
-        "These also suit a user who asks what OrcaLayer can do.\n\n"
-        "With an OrcaLayer Premium API key:\n"
-        "- wallets and markets: wallet_verdict (is a wallet worth copying), market_brief (one market in one call), smart_money_vs_price, "
-        "whale_alerts, pnl_leaderboard (7 or 30 days), resolution_events\n"
-        "- Bitcoin and Ethereum: price_levels, level_hits, target_vs_stop, price_chance; updown_rounds, updown_round, updown_participants\n"
-        "- temperature: weather_today, weather_forecast, kalshi_weather_forecast\n"
-        "- the user's own trade journal: track_trade (only when the user asks), my_trades, trade_stats\n\n"
-        "Prompts hold ready-made analyses; resources hold the classification methodology, a glossary and the REST API reference. "
-        "It cannot place orders or move funds, and the results are not financial advice."
-    ),
+# 0.5.48: Claude Code loads only the tool names and this text at the start of a session (cut at 2,048 characters before v2.1.296), so it says
+# first when to use the server and which questions the free tools answer. Keep it under 2,048.
+# 0.5.51 (25.12.2026, ChatGPT directory rules): a connection without a key is told only about the tools it can call; the Premium part is
+# added when the connection carries a key (_initialization_options below).
+_ABOUT = (
+    "Polymarket analytics from OrcaLayer: who trades well, what they hold, and how the best wallets lean next to a market's price. "
+    "Read-only, from public blockchain trades.\n\n"
+    "Use it when a question is about Polymarket or prediction-market odds, a Polymarket trader or wallet (0x address or nickname), "
+    "what Smart Money thinks about an event, Ukraine territory markets, or daily temperature markets.\n\n"
 )
+_QUESTIONS = (
+    "- \"Who are the most profitable Polymarket traders in politics?\" leaderboard\n"
+    "- \"How good is this trader, and what do they hold now?\" wallet_overview, then wallet_positions\n"
+    "- \"How did this trader do in 2026?\" wallet_year\n"
+    "- \"What does Smart Money think about a Fed rate cut?\" markets finds the market by topic, market_consensus compares the wallets with its price\n"
+    "- \"Which markets have the most Smart Money wallets?\" markets\n"
+    "- \"Which Ukrainian cities are closest to the front line?\" isw_frontline\n"
+    "- \"How warm is it in New York today, and how is that market priced?\" weather_markets\n"
+    "These also suit a user who asks what OrcaLayer can do.\n\n"
+)
+_WITH_KEY = (
+    "With an OrcaLayer Premium API key:\n"
+    "- wallets and markets: wallet_verdict (is a wallet worth copying), market_brief (one market in one call), smart_money_vs_price, "
+    "whale_alerts, pnl_leaderboard (7 or 30 days), resolution_events\n"
+    "- Bitcoin and Ethereum: price_levels, level_hits, target_vs_stop, price_chance; updown_rounds, updown_round, updown_participants\n"
+    "- temperature: weather_today, weather_forecast, kalshi_weather_forecast\n"
+    "- the user's own trade journal: track_trade (only when the user asks), my_trades, trade_stats\n\n"
+)
+_CLOSING = (
+    "Prompts hold ready-made analyses; resources hold the classification methodology, a glossary and the REST API reference. "
+    "It cannot place orders or move funds, and the results are not financial advice."
+)
+_INSTRUCTIONS = _ABOUT + "Questions it answers, and the tool for each:\n" + _QUESTIONS + _CLOSING
+_INSTRUCTIONS_WITH_KEY = _ABOUT + "Works without an account:\n" + _QUESTIONS + _WITH_KEY + _CLOSING
+
+mcp = FastMCP("orcalayer", instructions=_INSTRUCTIONS)
 
 try:
     _MCP_VERSION = _pkg_version("orcalayer-mcp")
@@ -126,6 +136,14 @@ _CLIENT_CACHE_MAX = 256
 _ANON_BASE_URL = os.environ.get("ORCALAYER_MCP_ANON_BASE_URL") or None
 
 
+def _key_from(headers: Any) -> str | None:
+    """The key a request carries: ``Authorization: Bearer <key>`` or ``X-API-Key: <key>``."""
+    auth = (headers.get("authorization") or "").strip()
+    if auth[:7].lower() == "bearer " and auth[7:].strip():
+        return auth[7:].strip()
+    return (headers.get("x-api-key") or "").strip() or None
+
+
 def _request_api_key() -> str | None:
     """The Premium key for the current tool call, or None for anonymous.
 
@@ -140,16 +158,42 @@ def _request_api_key() -> str | None:
     except (ValueError, LookupError, AttributeError):
         request = None  # no active MCP request (stdio handshake, tests)
     if request is not None:
-        headers = getattr(request, "headers", None) or {}
-        auth = (headers.get("authorization") or "").strip()
-        if auth[:7].lower() == "bearer ":
-            key = auth[7:].strip()
-            if key:
-                return key
-        key = (headers.get("x-api-key") or "").strip()
+        key = _key_from(getattr(request, "headers", None) or {})
         if key:
             return key
     return _ENV_API_KEY
+
+
+# 0.5.51: the instructions are part of the initialize answer, which the SDK writes before any request context exists, so the HTTP app notes
+# here whether the request being served carries a key (_KeyNote, added in main()). None = stdio: the environment variable decides.
+_request_has_key: ContextVar[bool | None] = ContextVar("orcalayer_request_has_key", default=None)
+
+
+class _KeyNote:
+    """ASGI middleware: does this request carry a key?"""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] == "http":
+            _request_has_key.set(_key_from(Headers(scope=scope)) is not None or _ENV_API_KEY is not None)
+        await self.app(scope, receive, send)
+
+
+_sdk_initialization_options = mcp._mcp_server.create_initialization_options
+
+
+def _initialization_options(*args: Any, **kwargs: Any) -> Any:
+    options = _sdk_initialization_options(*args, **kwargs)
+    has_key = _request_has_key.get()
+    if has_key is None:
+        has_key = _ENV_API_KEY is not None
+    options.instructions = _INSTRUCTIONS_WITH_KEY if has_key else _INSTRUCTIONS
+    return options
+
+
+mcp._mcp_server.create_initialization_options = _initialization_options  # type: ignore[method-assign]
 
 
 # 13.12.2026 (Viktor «так» on UTM tags): a link to a page of the site in a tool result carries UTM tags, so GA4 shows the
@@ -2640,10 +2684,9 @@ _API_REFERENCE = """# OrcaLayer public REST API
 Base: https://orcalayer.com
 - Public read endpoints: /api/v2/* (no key)
 - Premium endpoints: /api/public/v1/* (Bearer or x-api-key)
-- Hosted MCP server: https://orcalayer.com/mcp (Streamable HTTP; the five
-  public tools need no authentication; whale_alerts, pnl_leaderboard and
-  resolution_events are listed for requests that carry a Premium key as the
-  `Authorization: Bearer <key>` header)
+- Hosted MCP server: https://orcalayer.com/mcp (Streamable HTTP; eight tools
+  need no authentication, the Premium tools are listed for requests that carry
+  a Premium key as the `Authorization: Bearer <key>` header)
 
 ## Auth
 Send a Premium key as `Authorization: Bearer <key>` or `x-api-key: <key>`. Public
@@ -2696,6 +2739,27 @@ per-fill `entry_type` from on-chain data 20-45s later with a server-side
 Full docs: https://orcalayer.com/docs/api
 """
 
+# 0.5.51: what a connection without a key reads.
+_API_REFERENCE_PUBLIC = """# OrcaLayer public REST API
+
+Base: https://orcalayer.com
+- Public read endpoints: /api/v2/* (GET, JSON, no key)
+- Hosted MCP server: https://orcalayer.com/mcp (Streamable HTTP, no authentication)
+
+## Rate limits
+200 requests/minute per IP address. Every response carries X-RateLimit-* headers;
+a 429 says in Retry-After how long to wait.
+
+## Selected endpoints
+- GET /api/v2/whales/leaderboard — ranked Smart Money wallets
+- GET /api/v2/wallet/{address} — wallet profile and statistics
+- GET /api/v2/wallet/{address}/positions — open positions
+- GET /api/v2/wallet/{address}/year/2026 — the wallet's 2026 in review
+- GET /api/v2/markets/search — market search
+
+Every endpoint with its parameters: https://orcalayer.com/api/openapi.json
+"""
+
 
 @mcp.resource(
     "orcalayer://methodology",
@@ -2720,11 +2784,11 @@ def glossary_resource() -> str:
 @mcp.resource(
     "orcalayer://api-reference",
     name="OrcaLayer REST API Reference",
-    description="Public endpoints, authentication, rate limits and the SSE live feed.",
+    description="REST endpoints, authentication and rate limits.",
     mime_type="text/markdown",
 )
 def api_reference_resource() -> str:
-    return _API_REFERENCE
+    return _API_REFERENCE if _request_api_key() else _API_REFERENCE_PUBLIC
 
 
 # ── entry point ──────────────────────────────────────────────────────────────
@@ -2794,6 +2858,14 @@ def main(argv: list[str] | None = None) -> None:
     # with a fixed retention; the MCP process does not need a second copy.
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
+    sdk_app = mcp.streamable_http_app
+
+    def app_with_key_note() -> Any:
+        app = sdk_app()
+        app.add_middleware(_KeyNote)
+        return app
+
+    mcp.streamable_http_app = app_with_key_note  # type: ignore[method-assign]
     mcp.run(transport="streamable-http")
 
 
