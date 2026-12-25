@@ -55,7 +55,8 @@ from orcalayer import (
 # 0.5.51 (25.12.2026, ChatGPT directory rules): a connection without a key is told only about the tools it can call; the Premium part is
 # added when the connection carries a key (_initialization_options below).
 _ABOUT = (
-    "Polymarket analytics from OrcaLayer: who trades well, what they hold, and how the best wallets lean next to a market's price. "
+    "Polymarket analytics from OrcaLayer: traders' past results, what they hold, and how Smart Money wallets are positioned next to a market's "
+    "price. Smart Money is OrcaLayer's label for wallets that pass a test on their past results. "
     "Read-only, from public blockchain trades.\n\n"
     "Use it when a question is about Polymarket or prediction-market odds, a Polymarket trader or wallet (0x address or nickname), "
     "what Smart Money thinks about an event, Ukraine territory markets, or daily temperature markets.\n\n"
@@ -458,24 +459,25 @@ def leaderboard(
         'Restrict to wallets mainly trading one category: "Crypto", "Politics", "Sports", "Esports", "Geopolitics", '
         '"Economics", "Tech/AI", "Culture" or "Weather" (case-insensitive). Omit for all categories.'))] = None,
     filter: Annotated[Literal["smart", "all"], Field(description=(
-        '"smart" = OrcaLayer\'s Smart Money set (default); "all" = every ranked wallet.'))] = "smart",
+        '"smart" = OrcaLayer\'s Smart Money set, wallets that pass a test on their past results (default); "all" = every '
+        'ranked wallet.'))] = "smart",
     limit: Annotated[int, Field(description="How many wallets to return, 1 to 50 (larger values return 50).")] = 20,
     under_radar: Annotated[bool, Field(description=(
-        'True = only "Under the radar" wallets: top 10% for form against the price over the last 90 days but not in '
-        "Smart Money (and not bots). They are outside Smart Money by definition, so this replaces `filter`."))] = False,
+        "True = only wallets with this label: over the last 90 days they are in the top 10% by how often they won compared with "
+        "the prices they paid, and they are not in Smart Money (and not bots). Replaces `filter`."))] = False,
     liquidity_provider: Annotated[bool, Field(description=(
         "True = only Liquidity providers: wallets Polymarket paid $100+ in liquidity rewards over the last 30 days, "
         "on 10+ days. Combines with `filter` and `under_radar`."))] = False,
     habit: Annotated[Literal["favorites", "holds", "exits"] | None, Field(description=(
-        'Only wallets with one trading habit over the last 90 days (recounted daily): "favorites" = Buys favorites (half or '
-        'more of the money into outcomes bought at 90 cents or more), "holds" = Holds to resolution (95%+ of what it bought '
-        'held until the market resolved), "exits" = Exits early (30% or less held). Combines with the other filters. '
+        'Only wallets with one trading habit over the last 90 days (recounted daily): "favorites" = half or more of the money '
+        'went into outcomes priced at 90 cents or more, "holds" = 95%+ of what it bought was held until the market resolved, '
+        '"exits" = 30% or less was held. Combines with the other filters. '
         "Omit for no habit filter."))] = None,
 ) -> dict:
-    """Rank Polymarket traders from OrcaLayer's Smart Money set (or all wallets).
+    """Statistics of Polymarket wallets, sorted by lifetime profit, win rate, volume or trade count.
 
-    Returns the top traders by lifetime profit, win rate, volume or trade
-    count, optionally within one market category. Per wallet:
+    Covers OrcaLayer's Smart Money set or all ranked wallets, optionally
+    within one market category. The figures describe past trades. Per wallet:
     name, total_pnl (Polymarket's lifetime P&L), market_win_rate with
     market_wins / market_losses / resolved_markets, profit_factor (capped at
     99.99, with profit_factor_capped), indexed_volume_usd, indexed_trades,
@@ -1341,12 +1343,13 @@ def weather_markets(
         "by volume."))] = None,
     limit: Annotated[int, Field(description="Without a city: how many cities to return, 1 to 60.")] = 20,
 ) -> dict:
-    """Polymarket daily temperature markets with live station readings.
+    """Daily temperature markets on Polymarket with readings from the weather stations that settle them.
 
-    Without a city: every city with open highest / lowest temperature markets — local time, current and today's highest
-    reading, the market's favourite bucket and its price, volume. With a city: today's readings and conditions at the
-    resolution station, yesterday's extremes, when the daily high usually happens, this month's climate normals, each open
-    market's buckets with prices and the forecast's most likely bucket, and the largest current positions.
+    Without a city: every city with open highest / lowest temperature markets: local time, current and today's highest
+    reading, the temperature range with the highest price and that price, volume. With a city: today's readings and
+    conditions at the station, yesterday's extremes, when the daily high usually happens, this month's climate normals,
+    the ranges of each open market with prices, the range to which the forecast gives the highest chance, and the largest
+    open positions.
     """
     src = _utm_source()
     if not city:
