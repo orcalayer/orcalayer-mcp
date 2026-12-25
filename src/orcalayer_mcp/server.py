@@ -50,35 +50,29 @@ from orcalayer import (
 
 mcp = FastMCP(
     "orcalayer",
+    # 0.5.48: Claude Code loads only the tool names and this text at the start of a session (cut at 2,048 characters before v2.1.296), so it says
+    # first when to use the server and which questions the free tools answer. Keep it under 2,048.
     instructions=(
-        "OrcaLayer provides read-only Polymarket smart-money analytics. Tools: a "
-        "ranking of profitable traders (leaderboard), a wallet's profile and open "
-        "positions (wallet_overview, wallet_positions), market search with Smart "
-        "Money wallet counts (markets) and the Smart Money consensus on one market "
-        "versus its price (market_consensus), Polymarket's Ukraine territory markets read "
-        "against the ISW frontline map (isw_frontline) and daily temperature markets with "
-        "live station readings (weather_markets). Requests that carry an OrcaLayer "
-        "Premium API key also get recent trades by Smart Money wallets "
-        "(whale_alerts), the realized PnL ranking over 7 or 30 days "
-        "(pnl_leaderboard), markets just proposed, disputed, resolved or "
-        "reopened (resolution_events), Bitcoin and Ethereum price levels on "
-        "Polymarket versus the options-implied chance with the fill at your size "
-        "(price_levels), the levels Binance just touched with how Polymarket "
-        "resolved them (level_hits) and, for a Bitcoin or Ethereum trade with a "
-        "target and a stop, the chance that the target, the stop or neither is hit "
-        "first within 1-24 hours (target_vs_stop); with an API key it can also record "
-        "such a trade in the user's trade journal at the live price (track_trade, "
-        "only when the user asks) and show the results and whether they beat the "
-        "market odds (my_trades, trade_stats). Premium also covers Polymarket's crypto Up/Down "
-        "rounds: live rounds, recent results and the record (updown_rounds), one round with its "
-        "Smart Money winners and losers (updown_round) and who trades them (updown_participants), "
-        "and ready answers: whether a wallet is worth copying, with reasons and a tested label "
-        "(wallet_verdict), one market in one call with live prices, fills, Smart Money by side and settlement "
-        "(market_brief), and the open markets where Smart Money leans against the price "
-        "(smart_money_vs_price); and what is already decided in today's highest-temperature markets "
-        "(weather_today), the forecast chance of every temperature bucket for today and the next days (weather_forecast), the same for Kalshi's daily high and low markets in 25 US cities (kalshi_weather_forecast), and our own chance for one Bitcoin or Ethereum price question by Kalshi's or Polymarket's settlement rules (price_chance). "
-        "Prompts hold ready-made analyses; resources hold the "
-        "classification methodology, a glossary and the REST API reference."
+        "Polymarket analytics from OrcaLayer: who trades well, what they hold, and how the best wallets lean next to a market's price. "
+        "Read-only, from public blockchain trades.\n\n"
+        "Use it when a question is about Polymarket or prediction-market odds, a Polymarket trader or wallet (0x address or nickname), "
+        "what Smart Money thinks about an event, Ukraine territory markets, or daily temperature markets.\n\n"
+        "Works without an account:\n"
+        "- \"Who are the most profitable Polymarket traders in politics?\" leaderboard\n"
+        "- \"How good is this trader, and what do they hold now?\" wallet_overview, then wallet_positions\n"
+        "- \"What does Smart Money think about a Fed rate cut?\" markets finds the market by topic, market_consensus compares the wallets with its price\n"
+        "- \"Which markets have the most Smart Money wallets?\" markets\n"
+        "- \"Which Ukrainian cities are closest to the front line?\" isw_frontline\n"
+        "- \"How warm is it in New York today, and how is that market priced?\" weather_markets\n"
+        "These also suit a user who asks what OrcaLayer can do.\n\n"
+        "With an OrcaLayer Premium API key:\n"
+        "- wallets and markets: wallet_verdict (is a wallet worth copying), market_brief (one market in one call), smart_money_vs_price, "
+        "whale_alerts, pnl_leaderboard (7 or 30 days), resolution_events\n"
+        "- Bitcoin and Ethereum: price_levels, level_hits, target_vs_stop, price_chance; updown_rounds, updown_round, updown_participants\n"
+        "- temperature: weather_today, weather_forecast, kalshi_weather_forecast\n"
+        "- the user's own trade journal: track_trade (only when the user asks), my_trades, trade_stats\n\n"
+        "Prompts hold ready-made analyses; resources hold the classification methodology, a glossary and the REST API reference. "
+        "It cannot place orders or move funds, and the results are not financial advice."
     ),
 )
 
@@ -2458,10 +2452,10 @@ def territorial_markets_review(threat_level: str = "") -> str:
     return (
         "Review the Polymarket Ukraine territorial-control markets against the ISW "
         "(Institute for the Study of War) frontline picture.\n"
-        "1. Call markets with category=\"Geopolitics\" to list active Ukraine "
-        "territory markets.\n"
-        "2. For each, weigh the current YES price against the real frontline "
-        "situation and smart-money positioning." + lvl + "\n"
+        "1. Call isw_frontline for every tracked city, worst threat first, then again with "
+        "city=<name> for the ones that matter: their markets, prices and the map.\n"
+        "2. For each, weigh the current YES price against the frontline and the Smart Money "
+        "positioning (market_consensus)." + lvl + "\n"
         "3. Flag markets where the price looks mispriced versus the ground truth."
     )
 
