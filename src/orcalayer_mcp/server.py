@@ -60,6 +60,7 @@ mcp = FastMCP(
         "Works without an account:\n"
         "- \"Who are the most profitable Polymarket traders in politics?\" leaderboard\n"
         "- \"How good is this trader, and what do they hold now?\" wallet_overview, then wallet_positions\n"
+        "- \"How did this trader do in 2026?\" wallet_year\n"
         "- \"What does Smart Money think about a Fed rate cut?\" markets finds the market by topic, market_consensus compares the wallets with its price\n"
         "- \"Which markets have the most Smart Money wallets?\" markets\n"
         "- \"Which Ukrainian cities are closest to the front line?\" isw_frontline\n"
@@ -2135,16 +2136,14 @@ _PREMIUM_TOOLS = frozenset({"whale_alerts", "pnl_leaderboard", "resolution_event
                             "track_trade", "my_trades", "trade_stats",  # 0.5.29 (08.12.2026): «Track this trade»
                             "wallet_verdict", "smart_money_vs_price", "market_brief", "weather_today", "weather_forecast", "kalshi_weather_forecast", "price_chance",  # 0.5.38 - 0.5.42 (22.12.2026): ready answers
                             "updown_rounds", "updown_round", "updown_participants"})  # 0.5.37 (15.12.2026): crypto Up/Down
-# 0.5.49 (25.12.2026): free data, but the hosted server lists it only on connections with a key, so the seven tools of the Claude directory listing stay
-# as they were reviewed. To open it to everyone, empty this set.
-_LISTED_WITH_KEY = frozenset({"wallet_year"})
+# 0.5.50 (25.12.2026, Viktor): wallet_year is listed for everyone, the eighth tool without a key.
 _HIDE_PREMIUM_WITHOUT_KEY = False  # main() sets it for --http
 
 
 async def _list_tools_for_caller():
     tools = await mcp.list_tools()
     if _HIDE_PREMIUM_WITHOUT_KEY and not _request_api_key():
-        tools = [t for t in tools if t.name not in _PREMIUM_TOOLS and t.name not in _LISTED_WITH_KEY]
+        tools = [t for t in tools if t.name not in _PREMIUM_TOOLS]
     return tools
 
 
@@ -2202,8 +2201,9 @@ def wallet_year(
     do not present them as parts of the year's P&L. Until `final` is true, give
     the `as_of` date. Past performance does not guarantee future results.
 
-    The first call for a wallet takes 2 to 5 seconds, up to half a minute for
-    very active wallets. The data is free (30 new wallets a day without a key).
+    A new wallet takes 2 to 5 seconds. For a very active one the result can be
+    ``{"status": "counting", "retry_after_seconds": N}``: the count goes on, so
+    tell the user and call the tool again in about a minute.
     """
     ref = str(_wallet_ref(address)).strip()
     client = _client_for(_request_api_key(), 60.0)
@@ -2213,7 +2213,14 @@ def wallet_year(
             return {"status": "not_found", "message": f"No Polymarket wallet found for {ref!r}. Pass the 0x address from the profile page."}
         ref = hits[0]["address"]
     try:
-        data = client._get(f"wallet/{ref.lower()}/year/2026")
+        # wait: the API answers 202 after this many seconds and goes on counting, so a heavy wallet never breaks the call
+        data = client._get(f"wallet/{ref.lower()}/year/2026", {"wait": 20}, poll=False)
+    except WalletComputingError as exc:
+        return {
+            "status": "counting",
+            "retry_after_seconds": round(exc.retry_after),
+            "message": "Still counting this wallet's year. Ask again in a minute.",
+        }
     except Exception as exc:
         raise _real_failure(exc)
     if isinstance(data, dict):

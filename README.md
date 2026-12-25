@@ -24,18 +24,18 @@ Two ways to use it:
 - **Local (stdio):** `uvx orcalayer-mcp`, for Claude Desktop and other local clients.
 
 Either way it is a thin wrapper over the [`orcalayer`](https://pypi.org/project/orcalayer/)
-Python SDK and exposes 27 tools, 7 without a key and 20 more with one (all read-only except track_trade, which writes to your own trade journal):
+Python SDK and exposes 27 tools, 8 without a key and 19 more with Premium (all read-only except track_trade, which writes to your own trade journal):
 
 | Tool | What it does | Key |
 |---|---|---|
 | `leaderboard` | Rank wallets from the Smart Money set by P&L, win rate, volume or trade count | No |
 | `wallet_overview` | Wallet profit tracking: profile, P&L, market win rate, profit factor, rankings | No |
 | `wallet_positions` | A wallet's largest open positions | No |
+| `wallet_year` | A wallet's 2026 in review: realized P&L after fees, volume, markets won, best market and biggest miss | No |
 | `markets` | Track smart money flows: search markets and see how many Smart Money wallets hold each side | No |
 | `market_consensus` | Smart-money consensus on one market vs its price (head-count + capital-weighted) | No |
 | `isw_frontline` | Ukraine territory markets vs the ISW frontline map: threat, control, coverage, distance to the front, events | No |
 | `weather_markets` | Daily temperature markets: live station readings, bucket prices, the forecast's most likely bucket, largest positions | No |
-| `wallet_year` | A wallet's 2026 in review: realized P&L after fees, volume, markets won, best market and biggest miss (free data; the hosted server lists it on connections with a key) | With a key |
 | `whale_alerts` | Real-time alerts on profitable wallets: live feed of smart-whale trades | Premium |
 | `pnl_leaderboard` | Wallets ranked by realized P&L over the last 7 or 30 days (any window since June 2026) | Premium |
 | `resolution_events` | Markets just proposed, disputed, resolved (with the winner) or reopened | Premium |
