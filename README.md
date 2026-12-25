@@ -24,7 +24,7 @@ Two ways to use it:
 - **Local (stdio):** `uvx orcalayer-mcp`, for Claude Desktop and other local clients.
 
 Either way it is a thin wrapper over the [`orcalayer`](https://pypi.org/project/orcalayer/)
-Python SDK and exposes nineteen tools (eighteen read-only; track_trade writes to your own trade journal):
+Python SDK and exposes 26 tools, 7 without a key and 19 with Premium (all read-only except track_trade, which writes to your own trade journal):
 
 | Tool | What it does | Key |
 |---|---|---|
@@ -62,8 +62,11 @@ headers for a connector), on the local server set the `ORCALAYER_API_KEY`
 environment variable. Without a key the tool answers with a short notice, not
 an error.
 
-Every tool carries `readOnlyHint: true`: nothing is created, changed or
-deleted on your behalf. Data is read from the OrcaLayer API only.
+Every tool except `track_trade` carries `readOnlyHint: true`: nothing is
+created, changed or deleted on your behalf. `track_trade` (Premium, API key
+only) carries `readOnlyHint: false`, because it writes a trade to your own
+OrcaLayer trade journal; it never touches a wallet or money. Data is read from
+the OrcaLayer API only.
 
 Each result carries a short `notes` block that defines its fields, so a model
 comparing two tools never meets two different numbers under one name:
@@ -151,7 +154,7 @@ Restart Claude Desktop after editing the config.
 
 ## Use the hosted server
 
-The same nineteen tools, prompts and resources are served at
+The same 26 tools, prompts and resources are served at
 `https://orcalayer.com/mcp` over Streamable HTTP. No account is needed for the
 public tools. In Claude: Settings → Connectors → Add custom connector → paste
 the URL. For the Premium tools, send your Premium key as the
