@@ -2135,13 +2135,16 @@ _PREMIUM_TOOLS = frozenset({"whale_alerts", "pnl_leaderboard", "resolution_event
                             "track_trade", "my_trades", "trade_stats",  # 0.5.29 (08.12.2026): «Track this trade»
                             "wallet_verdict", "smart_money_vs_price", "market_brief", "weather_today", "weather_forecast", "kalshi_weather_forecast", "price_chance",  # 0.5.38 - 0.5.42 (22.12.2026): ready answers
                             "updown_rounds", "updown_round", "updown_participants"})  # 0.5.37 (15.12.2026): crypto Up/Down
+# 0.5.49 (25.12.2026): free data, but the hosted server lists it only on connections with a key, so the seven tools of the Claude directory listing stay
+# as they were reviewed. To open it to everyone, empty this set.
+_LISTED_WITH_KEY = frozenset({"wallet_year"})
 _HIDE_PREMIUM_WITHOUT_KEY = False  # main() sets it for --http
 
 
 async def _list_tools_for_caller():
     tools = await mcp.list_tools()
     if _HIDE_PREMIUM_WITHOUT_KEY and not _request_api_key():
-        tools = [t for t in tools if t.name not in _PREMIUM_TOOLS]
+        tools = [t for t in tools if t.name not in _PREMIUM_TOOLS and t.name not in _LISTED_WITH_KEY]
     return tools
 
 
@@ -2181,6 +2184,40 @@ def wallet_verdict(
     if isinstance(data, dict) and data.get("wallet"):
         data = {k: v for k, v in data.items() if not k.startswith("_")}
         data["url"] = _wallet_url(data["wallet"], "wallet_verdict")
+    return data
+
+
+@mcp.tool(title="A wallet's 2026 in review", annotations=_read_only("A wallet's 2026 in review"))
+def wallet_year(
+    address: Annotated[str, Field(description="Wallet address (0x...) or Polymarket username.")],
+) -> Any:
+    """A wallet's 2026 on Polymarket: the year in review.
+
+    Returns realized P&L after exchange fees, volume in dollars, markets traded
+    and won, the best and the worst market, the category with the most markets
+    and the busiest month. `realized_pnl_usd` is null when `pnl_complete` is
+    false: say that a complete result cannot be confirmed for this wallet and
+    do not estimate one. `won_share` needs 10 resolved markets. The best and
+    the worst market are whole positions, including trades made before 2026, so
+    do not present them as parts of the year's P&L. Until `final` is true, give
+    the `as_of` date. Past performance does not guarantee future results.
+
+    The first call for a wallet takes 2 to 5 seconds, up to half a minute for
+    very active wallets. The data is free (30 new wallets a day without a key).
+    """
+    ref = str(_wallet_ref(address)).strip()
+    client = _client_for(_request_api_key(), 60.0)
+    if not _ADDRESS_RE.fullmatch(ref.lower()):
+        hits = (client._get("wallet-search", {"q": ref}) or {}).get("results") or []
+        if not hits:
+            return {"status": "not_found", "message": f"No Polymarket wallet found for {ref!r}. Pass the 0x address from the profile page."}
+        ref = hits[0]["address"]
+    try:
+        data = client._get(f"wallet/{ref.lower()}/year/2026")
+    except Exception as exc:
+        raise _real_failure(exc)
+    if isinstance(data, dict):
+        data = {k: v for k, v in data.items() if k not in ("cached", "computed_at")}
     return data
 
 
