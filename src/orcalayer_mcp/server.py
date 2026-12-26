@@ -73,7 +73,7 @@ _QUESTIONS = (
 )
 _WITH_KEY = (
     "With an OrcaLayer Premium API key:\n"
-    "- wallets and markets: wallet_verdict (is a wallet worth copying), backtest_wallets (up to 10 wallets on their resolved positions), market_brief (one market in one call), smart_money_vs_price, "
+    "- wallets and markets: wallet_verdict (is a wallet worth copying), backtest_wallets (up to 10 wallets), copy_calculator (a budget copying a wallet), market_brief (one market in one call), smart_money_vs_price, "
     "whale_alerts, pnl_leaderboard (7 or 30 days), resolution_events\n"
     "- Bitcoin and Ethereum: price_levels, level_hits, target_vs_stop, price_chance; updown_rounds, updown_round, updown_participants\n"
     "- temperature: weather_today, weather_forecast, kalshi_weather_forecast\n"
@@ -1445,15 +1445,7 @@ def whale_alerts(
     except AuthenticationError as exc:
         # Distinguish a rejected key (401) from a valid key on a non-Premium
         # plan (403). Both are real failures the agent should report.
-        if exc.status_code == 403:
-            raise ToolError(
-                "Your API key is valid but your plan does not include Premium "
-                f"access. Upgrade at {_site_url('/pricing', 'premium_upgrade')}."
-            )
-        raise ToolError(
-            "Your API key was rejected (invalid or expired). Check it at "
-            "https://orcalayer.com/settings."
-        )
+        raise _key_error(exc)
     except OrcaLayerError as exc:
         raise _real_failure(exc)
 
@@ -1510,16 +1502,21 @@ def _premium_notice(tool: str) -> str:
     )
 
 
+def _key_error(exc: AuthenticationError) -> ToolError:
+    """A refused key in words. 0.5.55: a pass bought with x402 that has ended is extended by paying again, not on the pricing page."""
+    if exc.status_code != 403:
+        return ToolError("Your API key was rejected (invalid or expired). Check it at https://orcalayer.com/settings.")
+    if "x402 pass" in str(exc):
+        return ToolError("The x402 pass behind this key has ended. Pay https://orcalayer.com/api/public/v1/pass/day ($1, 24 hours) or "
+                         "/api/public/v1/pass/week ($5, 7 days) from the same wallet: the same key works again.")
+    return ToolError(f"Your API key is valid but your plan does not include Premium access. Upgrade at {_site_url('/pricing', 'premium_upgrade')}.")
+
+
 def _premium_get(key: str, path: str, params: dict) -> Any:
     try:
         return _client_for(key)._get(path, params, premium_only=True)
     except AuthenticationError as exc:
-        if exc.status_code == 403:
-            raise ToolError(
-                "Your API key is valid but your plan does not include Premium access. "
-                f"Upgrade at {_site_url('/pricing', 'premium_upgrade')}."
-            )
-        raise ToolError("Your API key was rejected (invalid or expired). Check it at https://orcalayer.com/settings.")
+        raise _key_error(exc)
     except OrcaLayerError as exc:
         raise _real_failure(exc)
 
@@ -1884,10 +1881,7 @@ def _premium_call(key: str, fn) -> Any:
         if exc.status_code == 403 and "read-only" in str(exc):
             raise ToolError("This connection is read-only (OAuth / agent token). Recording or cancelling a trade needs an "
                             "OrcaLayer API key from https://orcalayer.com/settings.")
-        if exc.status_code == 403:
-            raise ToolError("Your API key is valid but your plan does not include Premium access. "
-                            f"Upgrade at {_site_url('/pricing', 'premium_upgrade')}.")
-        raise ToolError("Your API key was rejected (invalid or expired). Check it at https://orcalayer.com/settings.")
+        raise _key_error(exc)
     except OrcaLayerError as exc:
         raise _real_failure(exc)
 
@@ -2183,6 +2177,7 @@ _PREMIUM_TOOLS = frozenset({"whale_alerts", "pnl_leaderboard", "resolution_event
                             "target_vs_stop",  # 0.5.28 (08.12.2026): «Target vs stop»
                             "track_trade", "my_trades", "trade_stats",  # 0.5.29 (08.12.2026): «Track this trade»
                             "backtest_wallets",  # 0.5.53 (25.12.2026): the batch backtest
+                            "copy_calculator",  # 0.5.55 (26.12.2026): the copy calculator of the wallet page
                             "api_usage",  # 0.5.54 (26.12.2026): the account's own usage, any key
                             "wallet_verdict", "smart_money_vs_price", "market_brief", "weather_today", "weather_forecast", "kalshi_weather_forecast", "price_chance",  # 0.5.38 - 0.5.42 (22.12.2026): ready answers
                             "updown_rounds", "updown_round", "updown_participants"})  # 0.5.37 (15.12.2026): crypto Up/Down
@@ -2279,6 +2274,65 @@ def backtest_wallets(
         if r.get("status") == "ok":
             r["url"] = _wallet_url(r["address"], "backtest_wallets")
     return {k: v for k, v in data.items() if not k.startswith("_")}
+
+
+_COPY_WAYS = {"bot": "a bot, 5 seconds behind (10 during a game)", "hand": "by hand, 1 minute later", "later5": "5 minutes later", "later30": "30 minutes later"}
+_COPY_WHY = {"few": "Fewer than 10 settled bets after these filters. Try an earlier `since` (2026-06-03 at the earliest) or fewer filters.",
+             "maker": "A market maker: it earns from the spread, rewards and speed, so copying its trades at a taker's price says nothing.",
+             "many": "This wallet trades too much to count one by one, and nobody can copy it by hand.",
+             "too_many": "Over 2,000 bets in this period. Choose a shorter period or a category.",
+             "busy": "Still counting. Call again in a minute with the same arguments."}
+
+
+@mcp.tool(title="Copy calculator: what a budget would have become copying a wallet (Premium)",
+          annotations=_read_only("Copy calculator: what a budget would have become copying a wallet (Premium)"))
+def copy_calculator(
+    address: Annotated[str, Field(description="Wallet address (0x...) or Polymarket username.")],
+    budget: Annotated[float, Field(description="Money at the start, USD.", ge=1, le=10_000_000)] = 1000,
+    bet: Annotated[float, Field(description="The same bet in every market, USD.", ge=1, le=1_000_000)] = 50,
+    since: Annotated[str | None, Field(description="First day, YYYY-MM-DD UTC, 2026-06-03 at the earliest. Default: 90 days ago.")] = None,
+    until: Annotated[str | None, Field(description="Last day, YYYY-MM-DD UTC. Default: today.")] = None,
+    way: Annotated[Literal["bot", "hand", "later5", "later30"], Field(description="Which delay `result` is for; all four are compared in `ways`.")] = "bot",
+    category: Annotated[str | None, Field(description='Only these categories, for example "ESPORTS" or "SPORTS,CRYPTO".')] = None,
+    cap_cents: Annotated[float, Field(description="Not bought when the price is above the wallet's by more than this, cents.", ge=0, le=50)] = 2,
+    bets: Annotated[int, Field(description="Also list the last N bets with what happened to each, 0 to 50.", ge=0, le=50)] = 0,
+) -> Any:
+    """What a budget would have become copying one Polymarket wallet with a
+    fixed bet (Premium): one bet per market on the first side it bought, out
+    when it sold the same share or at settlement, exchange fee included. The
+    price is what a taker really paid after the delay, not the wallet's price.
+
+    `result` = the user's money, `own` = the same bets at the wallet's own
+    price, `ways` = the result for each delay with how many bets could be
+    bought. Always give the number of bets bought next to the money, and what
+    was not bought and why (too_dear, no_trade, no_money). `swing` is what
+    chance alone can add or take away: mention it briefly. status other than ok
+    comes with `message` instead of a result. This is the past, not a forecast:
+    most wallets give a follower no profit after the delay and fees, so never
+    present the result as an expected income.
+
+    Needs an OrcaLayer Premium API key (hosted server: the
+    ``Authorization: Bearer <key>`` header; stdio: ORCALAYER_API_KEY).
+    Without a key the result is a short notice, not an error.
+    """
+    key = _request_api_key()
+    if not key:
+        return _premium_notice("copy_calculator")
+    if bet > budget:
+        raise ToolError("bet is larger than budget")
+    cats = ",".join(c for c in (_category(x) for x in (category or "").split(",")) if c) or None
+    data = _premium_get(key, f"wallet/{urllib.parse.quote(_wallet_ref(address), safe='')}/copy-calculator",
+                        {"budget": budget, "bet": bet, "from": since or None, "to": until or None, "way": way, "category": cats, "cap": cap_cents, "rows": "true" if bets else None})
+    out = {k: v for k, v in data.items() if not k.startswith("_") and k not in ("chart", "rows", "free_days", "counted_at")}
+    out["way"] = _COPY_WAYS.get(data.get("way"), data.get("way"))
+    if data.get("status") != "ok":
+        out["message"] = _COPY_WHY.get(data.get("status"), "")
+    if bets and data.get("rows"):
+        day = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%d %H:%M UTC") if t else None  # noqa: E731
+        out["bets"] = [{"question": r["question"], "side": "YES" if r["side"] == "token1" else "NO", "time": day(r["time"]), "wallet_price": r["wallet_price"],
+                        "your_price": r["your_price"], "status": r["status"], "pnl": r["pnl"], "closed": day(r["closed"])} for r in data["rows"][-bets:][::-1]]
+    out["url"] = _site_url(f"/wallet/{data['wallet']}/copy", "copy_calculator")
+    return out
 
 
 @mcp.tool(title="My API usage: today against the limit, errors and what to do",
@@ -2778,37 +2832,36 @@ Polymarket fill as it happens — a long-lived EventSource connection, one JSON
 event per filled order (the taker's and each maker's), each naming one wallet.
 (It is SSE, not WebSocket.)
 
-Since 2026-11-24 fills on Polymarket's Protocol V2 markets (new exchange, rolling
-out since 2026-11-23), which the public activity feed behind the relay does not
-carry, come from the chain itself: same event shape plus "source": "indexer" (the
-V2 marker), "log_index", "indexer_published_at_ms" and "path". Since 2026-12-01
-most arrive ~1 s after the block ("path": "fast", a direct listener on the
-exchange's OrderFilled events: median 0.9 s, p90 1.4 s); the rest come from our
-indexer ~30-60 s after the block ("path": "indexer") — a block the listener
-missed, a market created minutes earlier, or fills from about the last minute
-before the connection. Each fill comes once either way; a late one can arrive
-after newer events, so sort by "timestamp" if order matters. name / pseudonym /
-bio / profileImage / fee are null in them. Events without "source" are unchanged.
+A trade reaches you about 2 seconds after it is on-chain. Fills on Polymarket's
+Protocol V2 markets, which are most of the trading now and are not in the public
+activity feed, come from the chain itself: same event shape plus "source":
+"indexer" (the V2 marker), "log_index", "indexer_published_at_ms" and "path"
+("fast" = straight from the exchange's events; "indexer" = a late one, up to
+about a minute after the block, or a trade from the minute before you
+connected). Each fill comes once either way; a late one can arrive after newer
+events, so sort by "timestamp" if order matters and check its age before you
+act on it. name / pseudonym / bio / profileImage / fee are null in them. Combos
+are only in /api/public/v1/live/trades-indexed.
 
 Since 2026-07-22 every event also carries `settlement_type`
 ("MINT" | "MERGE" | "COMPLEMENTARY" | null) — the settlement mechanics of the
-CLOB match, derived live by transaction-grouping ~60-120s before the trade
-appears on-chain (shadow-verified: 100.000% accurate on MINT/MERGE, coverage
-91.8%). The label describes settlement mechanics, not trader intent: MINT
+CLOB match, derived live by grouping the fills of one transaction
+(shadow-verified: 100.000% accurate on MINT/MERGE, coverage 91.8%). The label describes settlement mechanics, not trader intent: MINT
 means the order matched an opposite-side buyer (no seller was in the book),
 not that the wallet deliberately split collateral; ~80% of all fills settle as
 MINT. The label is tx-level (all fills of one match share it); COMPLEMENTARY
 means the tx contains a complementary component; null is an honest refusal
 (lone fill at the buffer edge or a complex batch) and does not mean "not a
 mint". A second stream, /api/public/v1/live/trades-indexed (Premium), delivers
-per-fill `entry_type` from on-chain data 20-45s later with a server-side
-?types=mint,merge filter; it trades speed for per-fill fidelity.
+per-fill `entry_type` from on-chain data, usually within a minute of the trade,
+with a server-side ?types=mint,merge filter; it trades speed for per-fill fidelity.
 
 ## Selected endpoints
 - GET /api/v2/whales/leaderboard — ranked smart whales
 - GET /api/v2/wallet/{address} — wallet profile + stats
 - GET /api/v2/wallet/{address}/positions — open positions
 - GET /api/v2/markets/search — market search
+- GET /api/v2/wallet/{address}/copy-calculator — what a budget would have become copying a wallet (last 90 days; Premium: since June 2026)
 - GET /api/public/v1/whale-alerts — recent whale trades (Premium)
 
 Full docs: https://orcalayer.com/docs/api

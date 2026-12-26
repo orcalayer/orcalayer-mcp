@@ -24,7 +24,7 @@ Two ways to use it:
 - **Local (stdio):** `uvx orcalayer-mcp`, for Claude Desktop and other local clients.
 
 Either way it is a thin wrapper over the [`orcalayer`](https://pypi.org/project/orcalayer/)
-Python SDK and exposes 29 tools, 8 without a key and 21 more with a key (all read-only except track_trade, which writes to your own trade journal):
+Python SDK and exposes 30 tools, 8 without a key and 22 more with a key (all read-only except track_trade, which writes to your own trade journal):
 
 | Tool | What it does | Key |
 |---|---|---|
@@ -49,6 +49,7 @@ Python SDK and exposes 29 tools, 8 without a key and 21 more with a key (all rea
 | `updown_round` | One Up/Down round: result, Smart Money winners and losers, who made the volume, Polymarket's Up price path | Premium |
 | `wallet_verdict` | Is this wallet worth copying: one label with reasons for and against, roles, a copy check and the out-of-sample test of the label | Premium |
 | `backtest_wallets` | Up to 10 wallets on their resolved positions: win rate and P&L after fees over a period, by category, and what an equal stake on every position would have made, with the largest drawdown | Premium |
+| `copy_calculator` | What a budget with a fixed bet would have become copying a wallet since June 2026: a bot 5 seconds behind, by hand, 5 or 30 minutes later, how many bets could be bought and why the others could not | Premium |
 | `api_usage` | Your API usage today against the limit, 30 days, the errors of the last week with what to do about each (free, any key) |
 | `market_brief` | One market in one call: live bid / ask, what a $100 / $1,000 / $10,000 order would pay, Smart Money on each side with its average entry, who came in, left or changed sides, settlement state, a summary in words | Premium |
 | `smart_money_vs_price` | Open markets where Smart Money dollars lean against the price: average entry, 24 h change and the track record of such markets | Premium |
@@ -58,7 +59,7 @@ Python SDK and exposes 29 tools, 8 without a key and 21 more with a key (all rea
 | `kalshi_weather_forecast` | Kalshi's daily temperature markets in 25 US cities: the chance of every whole degree of the official high and low, most likely range, 80% range | Premium |
 | `updown_participants` | Who trades Up/Down (market makers, directional bots, Smart Money, others) and who makes money, no addresses | Premium |
 
-Public tools work anonymously. `whale_alerts`, `pnl_leaderboard`, `resolution_events`, `price_levels`, `level_hits`, `target_vs_stop`, `track_trade`, `my_trades`, `trade_stats`, `updown_rounds`, `updown_round`, `updown_participants`, `wallet_verdict`, `backtest_wallets`, `api_usage`, `market_brief`, `smart_money_vs_price`, `weather_today`, `weather_forecast`, `kalshi_weather_forecast` and `price_chance` need a Premium API key
+Public tools work anonymously. `whale_alerts`, `pnl_leaderboard`, `resolution_events`, `price_levels`, `level_hits`, `target_vs_stop`, `track_trade`, `my_trades`, `trade_stats`, `updown_rounds`, `updown_round`, `updown_participants`, `wallet_verdict`, `backtest_wallets`, `copy_calculator`, `api_usage`, `market_brief`, `smart_money_vs_price`, `weather_today`, `weather_forecast`, `kalshi_weather_forecast` and `price_chance` need a Premium API key
 ([get one](https://orcalayer.com/pricing)): on the hosted server send it as the
 `Authorization: Bearer <key>` request header (clients that support request
 headers for a connector), on the local server set the `ORCALAYER_API_KEY`
@@ -138,7 +139,7 @@ Add this to your `claude_desktop_config.json`
 }
 ```
 
-The public tools work as-is. For the Premium tools (`whale_alerts`, `pnl_leaderboard`, `resolution_events`, `price_levels`, `level_hits`, `target_vs_stop`, `track_trade`, `my_trades`, `trade_stats`, `updown_rounds`, `updown_round`, `updown_participants`, `wallet_verdict`, `backtest_wallets`, `api_usage`, `market_brief`, `smart_money_vs_price`, `weather_today`, `weather_forecast`, `kalshi_weather_forecast`, `price_chance`), add your
+The public tools work as-is. For the Premium tools (`whale_alerts`, `pnl_leaderboard`, `resolution_events`, `price_levels`, `level_hits`, `target_vs_stop`, `track_trade`, `my_trades`, `trade_stats`, `updown_rounds`, `updown_round`, `updown_participants`, `wallet_verdict`, `backtest_wallets`, `copy_calculator`, `api_usage`, `market_brief`, `smart_money_vs_price`, `weather_today`, `weather_forecast`, `kalshi_weather_forecast`, `price_chance`), add your
 API key ([get one](https://orcalayer.com/pricing)):
 
 ```json
@@ -157,7 +158,7 @@ Restart Claude Desktop after editing the config.
 
 ## Use the hosted server
 
-The same 29 tools, prompts and resources are served at
+The same 30 tools, prompts and resources are served at
 `https://orcalayer.com/mcp` over Streamable HTTP. No account is needed for the
 public tools. In Claude: Settings → Connectors → Add custom connector → paste
 the URL. For the Premium tools, send your Premium key as the
