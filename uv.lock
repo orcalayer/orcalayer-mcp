@@ -361,19 +361,19 @@ wheels = [
 
 [[package]]
 name = "orcalayer"
-version = "0.2.12"
+version = "0.2.13"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/1e/cd/72f421ea6782bad76974a0410a25f2ec0317ca7dbae7e680354ffd82d6d5/orcalayer-0.2.12.tar.gz", hash = "sha256:52d431dd07fd8cd477cfe25c1fbe1371eda26dbc092c995dba5fdd0120c598f2", size = 21152, upload-time = "2026-12-25T16:57:43.026Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ad/df/022bd9a5351a001c26dd87805347d2b774c1985f5bcd009603aa17162790/orcalayer-0.2.13.tar.gz", hash = "sha256:e02aadd041aeea7ca8aa8a3803752d771771dbc9ff993b25f17b5db7fa806969", size = 24534, upload-time = "2026-12-26T10:34:38.394Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b4/ae/345f796c6a7e02f1f43f1bef237af413d979ae2981f81c2f037f6bc03960/orcalayer-0.2.12-py3-none-any.whl", hash = "sha256:71a54a0b3da6b108352964fd3890448c3385576654a05aef8a02eeb867ffc8ea", size = 16024, upload-time = "2026-12-25T16:57:42.105Z" },
+    { url = "https://files.pythonhosted.org/packages/f4/a5/e3d68586c9813b04eac12ffff2612feba5a1bebb296e8f92bb9f22072ad2/orcalayer-0.2.13-py3-none-any.whl", hash = "sha256:0e148e03edcb3b8c6231158c9112bf84de818de4bbef4add10352c5b3ba0b81e", size = 16266, upload-time = "2026-12-26T10:34:37.386Z" },
 ]
 
 [[package]]
 name = "orcalayer-mcp"
-version = "0.5.53"
+version = "0.5.54"
 source = { editable = "." }
 dependencies = [
     { name = "mcp" },
@@ -383,7 +383,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "mcp", specifier = ">=1.27,<2" },
-    { name = "orcalayer", specifier = ">=0.2.12" },
+    { name = "orcalayer", specifier = ">=0.2.13" },
 ]
 
 [[package]]

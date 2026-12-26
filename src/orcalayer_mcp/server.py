@@ -77,7 +77,8 @@ _WITH_KEY = (
     "whale_alerts, pnl_leaderboard (7 or 30 days), resolution_events\n"
     "- Bitcoin and Ethereum: price_levels, level_hits, target_vs_stop, price_chance; updown_rounds, updown_round, updown_participants\n"
     "- temperature: weather_today, weather_forecast, kalshi_weather_forecast\n"
-    "- the user's own trade journal: track_trade (only when the user asks), my_trades, trade_stats\n\n"
+    "- the user's own trade journal: track_trade (only when the user asks), my_trades, trade_stats\n"
+    "- api_usage: what is left of the API limit, why requests fail\n\n"
 )
 _CLOSING = (
     "Prompts hold ready-made analyses; resources hold the classification methodology, a glossary and the REST API reference. "
@@ -2182,6 +2183,7 @@ _PREMIUM_TOOLS = frozenset({"whale_alerts", "pnl_leaderboard", "resolution_event
                             "target_vs_stop",  # 0.5.28 (08.12.2026): «Target vs stop»
                             "track_trade", "my_trades", "trade_stats",  # 0.5.29 (08.12.2026): «Track this trade»
                             "backtest_wallets",  # 0.5.53 (25.12.2026): the batch backtest
+                            "api_usage",  # 0.5.54 (26.12.2026): the account's own usage, any key
                             "wallet_verdict", "smart_money_vs_price", "market_brief", "weather_today", "weather_forecast", "kalshi_weather_forecast", "price_chance",  # 0.5.38 - 0.5.42 (22.12.2026): ready answers
                             "updown_rounds", "updown_round", "updown_participants"})  # 0.5.37 (15.12.2026): crypto Up/Down
 # 0.5.50 (25.12.2026, Viktor): wallet_year is listed for everyone, the eighth tool without a key.
@@ -2277,6 +2279,30 @@ def backtest_wallets(
         if r.get("status") == "ok":
             r["url"] = _wallet_url(r["address"], "backtest_wallets")
     return {k: v for k, v in data.items() if not k.startswith("_")}
+
+
+@mcp.tool(title="My API usage: today against the limit, errors and what to do",
+          annotations=_read_only("My API usage: today against the limit, errors and what to do"))
+def api_usage(
+    recent: Annotated[int, Field(description="Also list the last N requests, 0 to 100.", ge=0, le=100)] = 0,
+) -> Any:
+    """How much of their OrcaLayer API the user has used (needs their API key).
+
+    Requests of the account today against the daily limit and when it starts
+    again, 30 days by day and by address, and the errors of the last 7 days,
+    each with `what_to_do`. `limit` null = no daily limit. Use it when the user
+    asks how much is left, or why their requests fail (429, 403, 400). The call
+    itself is free: it is not counted on any limit. Tool calls made with this
+    key are part of the numbers.
+
+    The same page for people: https://orcalayer.com/settings/developer
+    """
+    key = _request_api_key()
+    if not key:
+        return _premium_notice("api_usage")
+    data = _premium_call(key, lambda c: c.usage(recent=recent))
+    data["url"] = "https://orcalayer.com/settings/developer"
+    return data
 
 
 @mcp.tool(title="A wallet's 2026 in review", annotations=_read_only("A wallet's 2026 in review"))
