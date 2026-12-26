@@ -2295,6 +2295,10 @@ def copy_calculator(
     way: Annotated[Literal["bot", "hand", "later5", "later30"], Field(description="Which delay `result` is for; all four are compared in `ways`.")] = "bot",
     category: Annotated[str | None, Field(description='Only these categories, for example "ESPORTS" or "SPORTS,CRYPTO".')] = None,
     cap_cents: Annotated[float, Field(description="Not bought when the price is above the wallet's by more than this, cents.", ge=0, le=50)] = 2,
+    hold_to_end: Annotated[bool, Field(description="false = sell the same share when the wallet sells; true = ignore its sales and keep every bet to the settlement.")] = False,
+    wallet_bet_from: Annotated[float | None, Field(description="Copy only its bigger bets, USD: buy when the wallet's purchases in a market reach this sum, at the price after that purchase.", ge=0)] = None,
+    entry_price_min: Annotated[float | None, Field(description="Skip what the wallet bought cheaper than this, cents.", ge=0, le=100)] = None,
+    entry_price_max: Annotated[float | None, Field(description="Skip what the wallet bought dearer than this, cents.", ge=0, le=100)] = None,
     bets: Annotated[int, Field(description="Also list the last N bets with what happened to each, 0 to 50.", ge=0, le=50)] = 0,
 ) -> Any:
     """What a budget would have become copying one Polymarket wallet with a
@@ -2308,8 +2312,11 @@ def copy_calculator(
     was not bought and why (too_dear, no_trade, no_money). `swing` is what
     chance alone can add or take away: mention it briefly. status other than ok
     comes with `message` instead of a result. This is the past, not a forecast:
-    copying pays off with some wallets and loses with others, so never present
-    the result as an expected income.
+    in a random check over 90 days a bot ended with a profit on 56% of Smart
+    Money wallets and 29% of wallets people looked up, of those with at least
+    10 settled bets. Never present the result as an expected income, and say
+    that trying many settings until one looks good finds luck, not skill.
+    `bet_sizes` is what this wallet usually puts into a market.
 
     Needs an OrcaLayer Premium API key (hosted server: the
     ``Authorization: Bearer <key>`` header; stdio: ORCALAYER_API_KEY).
@@ -2322,7 +2329,8 @@ def copy_calculator(
         raise ToolError("bet is larger than budget")
     cats = ",".join(c for c in (_category(x) for x in (category or "").split(",")) if c) or None
     data = _premium_get(key, f"wallet/{urllib.parse.quote(_wallet_ref(address), safe='')}/copy-calculator",
-                        {"budget": budget, "bet": bet, "from": since or None, "to": until or None, "way": way, "category": cats, "cap": cap_cents, "rows": "true" if bets else None})
+                        {"budget": budget, "bet": bet, "from": since or None, "to": until or None, "way": way, "category": cats, "cap": cap_cents, "rows": "true" if bets else None,
+                         "hold": "true" if hold_to_end else None, "min_usd": wallet_bet_from or None, "price_min": entry_price_min, "price_max": entry_price_max})
     out = {k: v for k, v in data.items() if not k.startswith("_") and k not in ("chart", "rows", "free_days", "counted_at")}
     out["way"] = _COPY_WAYS.get(data.get("way"), data.get("way"))
     if data.get("status") != "ok":
