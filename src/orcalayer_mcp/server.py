@@ -2284,8 +2284,8 @@ _COPY_WHY = {"few": "Fewer than 10 settled bets after these filters. Try an earl
              "busy": "Still counting. Call again in a minute with the same arguments."}
 
 
-@mcp.tool(title="Copy calculator: what a budget would have become copying a wallet (Premium)",
-          annotations=_read_only("Copy calculator: what a budget would have become copying a wallet (Premium)"))
+@mcp.tool(title="Copy trading calculator: what a budget would have become copying a wallet (Premium)",
+          annotations=_read_only("Copy trading calculator: what a budget would have become copying a wallet (Premium)"))
 def copy_calculator(
     address: Annotated[str, Field(description="Wallet address (0x...) or Polymarket username.")],
     budget: Annotated[float, Field(description="Money at the start, USD.", ge=1, le=10_000_000)] = 1000,
@@ -2308,8 +2308,8 @@ def copy_calculator(
     was not bought and why (too_dear, no_trade, no_money). `swing` is what
     chance alone can add or take away: mention it briefly. status other than ok
     comes with `message` instead of a result. This is the past, not a forecast:
-    most wallets give a follower no profit after the delay and fees, so never
-    present the result as an expected income.
+    copying pays off with some wallets and loses with others, so never present
+    the result as an expected income.
 
     Needs an OrcaLayer Premium API key (hosted server: the
     ``Authorization: Bearer <key>`` header; stdio: ORCALAYER_API_KEY).
