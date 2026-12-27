@@ -319,8 +319,8 @@ _NOTE_MARKET_WIN_RATE = (
     "kept under this name for compatibility. It is the win rate the Smart Money test checks (55%+), the same in every tool."
 )
 _NOTE_PNL = (
-    "total_pnl: the wallet's lifetime profit and loss in USD as Polymarket reports it "
-    "(OrcaLayer's own reconstruction when Polymarket's figure is not synced)."
+    "total_pnl: the wallet's lifetime realized profit and loss in USD as Polymarket reports it, after fees, open positions "
+    "not included (OrcaLayer's own reconstruction when Polymarket's figure is not synced)."
 )
 _NOTE_VOLUME = (
     "indexed_volume_usd / indexed_trades: the wallet's fills in OrcaLayer's on-chain index. Not Polymarket's volume "
@@ -748,7 +748,7 @@ def wallet_overview(
     # 0.5.10 (28.10.2026): the overview's stats.pnl_7d is realized P&L of the positions that CLOSED in the past 7 days,
     # including what they earned before the window: 2-3x Polymarket's week on wallets that closed long-held winners.
     # pnl_7d is now the change over the 1W hourly series, the number the wallet page and Polymarket's 1W chart show;
-    # the closed-positions sum stays under its own name. A failure here must not cost the caller the overview.
+    # the realized sum stays under its own name (27.12.2026: of the 7 full UTC days up to stats.pnl_day). A failure here must not cost the caller the overview.
     pnl_7d = None
     try:
         hist = _client()._get(f"wallet/{urllib.parse.quote(str(wallet_ref))}/pnl-history", {"period": "1W"}, poll=False)
@@ -813,14 +813,16 @@ def wallet_overview(
             "pnl_7d": (
                 "pnl_7d: change in the wallet's Polymarket P&L over the past 7 days, open positions included, from the "
                 "hourly series behind Polymarket's 1W profile chart; null when unavailable. Polymarket's weekly "
-                "leaderboard can differ for fast-moving wallets. realized_pnl_closed_7d: realized P&L of the positions "
-                "that closed in the past 7 days, including what they gained or lost before the window, so it can "
-                "exceed pnl_7d and even lifetime total_pnl."
+                "leaderboard can differ for fast-moving wallets. realized_pnl_closed_7d: realized P&L after "
+                "fees of the last 7 full days (UTC)" + (f", the last of them {stats['pnl_day']}" if stats.get("pnl_day") else "") +
+                "; open positions are not in it, so it differs from pnl_7d; null when not collected yet."
             ),
             "market_win_rate": _NOTE_MARKET_WIN_RATE,
             "profit_factor": (
                 "profit_factor: profits on the wallet's winning resolved markets divided by losses on its losing ones "
                 "(OrcaLayer's P&L after exchange fees), not capped. The leaderboard tool shows the same ratio capped at 99.99."
+                + (" For THIS wallet OrcaLayer's reconstruction and Polymarket's total differ in sign, so profit_factor and "
+                   "market_win_rate are less certain." if stats.get("v5_low_confidence") else "")
             ),
             "is_smart": (
                 "is_smart: the wallet is in " + _SMART_SET + ". Its win-rate condition is market_win_rate of 55% "
