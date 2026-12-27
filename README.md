@@ -181,6 +181,10 @@ API host (the hosted server points it at its local backend); calls that carry
 a key always go to `https://orcalayer.com`. Put your own per-client rate limit
 in the proxy: the server itself does not limit callers.
 
+## Also
+
+- [polymarket-copy-bot](https://github.com/orcalayer/polymarket-copy-bot): an open program for your coding agent to set up. It follows one Polymarket wallet live, on paper only.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
