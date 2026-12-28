@@ -28,13 +28,7 @@ jobs:
           pip install pytest pytest-asyncio
 
       - name: Run tests
-        run: |
-          if [ -d tests ]; then
-            pytest tests/ -v
-          else
-            echo "No tests directory found — checking import only"
-            python -c "import orcalayer_mcp; print('Import OK')"
-          fi
+        run: pytest tests/ -v
 
       - name: Verify MCP tools list
         run: |

@@ -1104,6 +1104,41 @@ def _resolve_market(market: str | int, key: str | None) -> tuple[str, dict | Non
     return ref, None
 
 
+# 0.5.61 (r/mcp feedback): the rule for reading the two consensus reads, first and always the same text; what a single field means is in notes.
+_CONSENSUS_RULE = (
+    "head_count.smart_wallets_yes / smart_wallets_no count wallets, whatever their size; "
+    "capital_weighted.smart_yes_invested_usd / smart_no_invested_usd count dollars. When they disagree, rely on the dollars; "
+    "a few large positions may be behind them. When YES is under about 15c, more wallets on YES is normal (many small longshot "
+    "positions) and is not a signal; more dollars on NO is normal there too, because a NO share costs more, so compare "
+    "smart_yes_pct with the price. Neither read is evidence that the market is mispriced."
+)
+_CONSENSUS_NOTES = {
+    "head_count": (
+        "head_count: wallets from " + _SMART_SET + ". The busiest markets count hundreds, a handful over a thousand. A wallet "
+        "holding both sides is in both counts; took_side counts each wallet once, on its bigger side and only with $10+ there. "
+        "yes_whales / no_whales are the old names of smart_wallets_yes / smart_wallets_no."
+    ),
+    "all_whales_yes_invested_usd": (
+        "all_whales_yes_invested_usd / all_whales_no_invested_usd / all_whales_yes_pct: every wallet that holds the side, of any "
+        "size and quality, Smart Money included; not only large wallets."
+    ),
+    "divergence_pp": (
+        "divergence_pp: each read's YES share minus the YES price, in percentage points. It is positioning information, not "
+        "evidence that the market is mispriced."
+    ),
+    "in_form_wallets": (
+        "in_form_wallets: wallets from the top 10% by Form vs price holding each side (positions of $10+, each wallet on its "
+        "bigger side). shown is false on crypto, within a day of the end or the game start, with fewer than 3 such wallets or a "
+        "YES price outside 5-95c. In a pre-registered test on closed markets the side held by 2/3+ of three or more of them won "
+        "more often than its price implied (orcalayer.com/methodology#in-form-wallets); it describes positions, not a forecast."
+    ),
+    "market_makers": (
+        "market_makers: a market maker's position is inventory it trades around, not a view on the outcome; those wallets are "
+        "still in head_count and capital_weighted."
+    ),
+}
+
+
 @mcp.tool(title="Smart-money consensus on a market", annotations=_read_only("Smart-money consensus on a market"))
 def market_consensus(
     market: Annotated[str | int, Field(description=(
@@ -1185,6 +1220,9 @@ def market_consensus(
             "closed": bool(mkt.get("closed")),
         },
         "head_count": {
+            # 0.5.61: the names the markets tool uses; yes_whales / no_whales are the same numbers under their old names
+            "smart_wallets_yes": whales.get("yes"),
+            "smart_wallets_no": whales.get("no"),
             "yes_whales": whales.get("yes"),
             "no_whales": whales.get("no"),
             "total": whales.get("total"),
@@ -1219,27 +1257,8 @@ def market_consensus(
         "last_24h": data.get("smart_money_24h"),
         "in_form_wallets": _in_form(data.get("in_form")),
         "market_makers": _market_makers(data.get("market_makers")),
-        "caveats": (
-            "head_count counts wallets from " + _SMART_SET + ", whatever their "
-            "position size (the busiest markets count hundreds, a handful over a "
-            "thousand; a wallet holding both sides is in both counts, took_side "
-            "counts it once and only with $10+ on its side), and a $5 wallet "
-            "counts the same as a $500K one; the capital-weighted split reflects "
-            "the money at stake and carries more information when the two "
-            "disagree. On cheap longshots (YES < ~15c) head-count leans YES "
-            "structurally. Divergence from price is positioning information, "
-            "not evidence that the market is mispriced. in_form_wallets: wallets "
-            "from the top 10% by Form vs price holding each side (positions of "
-            "$10+, each wallet on its bigger side); shown is false on crypto, "
-            "within a day of the end or the game start, with fewer than 3 such "
-            "wallets or a YES price outside 5-95c. In a pre-registered test on "
-            "closed markets the side held by 2/3+ of three or more of them won "
-            "more often than its price implied (orcalayer.com/methodology"
-            "#in-form-wallets); it describes positions, not a forecast. "
-            "market_makers: a market maker's position is inventory it trades "
-            "around, not a view on the outcome; those wallets are still in "
-            "head_count and capital_weighted."
-        ),
+        "caveats": _CONSENSUS_RULE,
+        "notes": _CONSENSUS_NOTES,
     }
 
 
