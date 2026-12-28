@@ -24,7 +24,7 @@ Two ways to use it:
 - **Local (stdio):** `uvx orcalayer-mcp`, for Claude Desktop and other local clients.
 
 Either way it is a thin wrapper over the [`orcalayer`](https://pypi.org/project/orcalayer/)
-Python SDK and exposes 30 tools, 8 without a key and 22 more with a key (all read-only except track_trade, which writes to your own trade journal):
+Python SDK and exposes 31 tools, 8 without a key and 23 more with a key (all read-only except track_trade, which writes to your own trade journal):
 
 | Tool | What it does | Key |
 |---|---|---|

@@ -5,8 +5,8 @@
 # when server.json (or this file) changes on main and skips quietly if that version is already in the registry.
 # Release order: publish the PyPI package first (the registry checks the "mcp-name:" line in its README), then bump
 # server.json.
-# A tag does not run this job. If server.json reached main before the package was on PyPI (16.11.2026, 0.5.17, and 28.12.2026, 0.5.60:
-# the run failed), re-run it with workflow_dispatch or with a commit that touches this file once PyPI has the version.
+# A tag does not run this job. If server.json reaches main before the package is on PyPI, the job waits for it (28.12.2026; before
+# that the run failed: 0.5.17, 0.5.60). After a failure re-run it with workflow_dispatch or with a commit that touches this file.
 name: MCP registry
 
 on:
@@ -52,6 +52,15 @@ jobs:
       - name: Validate, log in with GitHub OIDC and publish
         if: steps.check.outputs.skip == 'false'
         run: |
+          set -o pipefail
           ./mcp-publisher validate
-          ./mcp-publisher login github-oidc
-          ./mcp-publisher publish
+          # PyPI shows a new release a moment after the upload, and a "not found" asked too early stays cached for minutes:
+          # wait and ask again, for up to 10 minutes. Any other refusal fails at once.
+          for i in $(seq 1 20); do
+            ./mcp-publisher login github-oidc
+            if ./mcp-publisher publish 2>&1 | tee publish.log; then exit 0; fi
+            grep -q package_version_not_found publish.log || exit 1
+            echo "PyPI does not show this version to the registry yet (attempt $i of 20)"
+            sleep 30
+          done
+          exit 1
