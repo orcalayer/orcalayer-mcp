@@ -203,7 +203,9 @@ mcp._mcp_server.create_initialization_options = _initialization_options  # type:
 # Anthropic's connector proxy the hosted server sees "Claude-User"), utm_campaign the tool. Pages of the site only: API,
 # MCP and Polymarket links are left as they are. Tool descriptions (tools/list) do not change.
 _SITE = "https://orcalayer.com"
-_UA_SOURCES = (("claude", "claude"), ("chatgpt", "chatgpt"), ("openai", "chatgpt"), ("codex", "codex"), ("cursor", "cursor"))
+_UA_SOURCES = (("claude", "claude"), ("chatgpt", "chatgpt"), ("openai", "chatgpt"), ("codex", "codex"), ("cursor", "cursor"),
+               # 0.5.59 (28.12.2026): the others that name themselves
+               ("gemini", "gemini"), ("perplexity", "perplexity"), ("antigravity", "antigravity"))
 
 
 def _utm_source() -> str:
@@ -214,7 +216,9 @@ def _utm_source() -> str:
         request = None  # stdio or no active request
     ua = ""
     if request is not None:
-        ua = ((getattr(request, "headers", None) or {}).get("user-agent") or "").lower()
+        ua = ((getattr(request, "headers", None) or {}).get("user-agent") or "").strip().lower()
+    if ua == "google":  # a custom connector of gemini.google.com sends exactly this word (Googlebot and the rest say more)
+        return "gemini"
     for needle, source in _UA_SOURCES:
         if needle in ua:
             return source
