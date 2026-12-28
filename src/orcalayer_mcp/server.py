@@ -73,7 +73,7 @@ _QUESTIONS = (
 )
 _WITH_KEY = (
     "With an OrcaLayer Premium API key:\n"
-    "- wallets and markets: wallet_verdict (is a wallet worth copying), backtest_wallets (up to 10 wallets), copy_calculator (a budget copying a wallet), market_brief (one market in one call), smart_money_vs_price, "
+    "- wallets and markets: wallet_verdict (is a wallet worth copying), backtest_wallets (up to 10 wallets), copy_calculator (a budget copying a wallet), smart_history (on which days a wallet was Smart Money), market_brief (one market in one call), smart_money_vs_price, "
     "whale_alerts, pnl_leaderboard (7 or 30 days), resolution_events\n"
     "- Bitcoin and Ethereum: price_levels, level_hits, target_vs_stop, price_chance; updown_rounds, updown_round, updown_participants\n"
     "- temperature: weather_today, weather_forecast, kalshi_weather_forecast\n"
@@ -2184,6 +2184,7 @@ _PREMIUM_TOOLS = frozenset({"whale_alerts", "pnl_leaderboard", "resolution_event
                             "track_trade", "my_trades", "trade_stats",  # 0.5.29 (08.12.2026): «Track this trade»
                             "backtest_wallets",  # 0.5.53 (25.12.2026): the batch backtest
                             "copy_calculator",  # 0.5.55 (26.12.2026): the copy calculator of the wallet page
+                            "smart_history",  # 0.5.60 (28.12.2026): the Smart Money list on a past day
                             "api_usage",  # 0.5.54 (26.12.2026): the account's own usage, any key
                             "wallet_verdict", "smart_money_vs_price", "market_brief", "weather_today", "weather_forecast", "kalshi_weather_forecast", "price_chance",  # 0.5.38 - 0.5.42 (22.12.2026): ready answers
                             "updown_rounds", "updown_round", "updown_participants"})  # 0.5.37 (15.12.2026): crypto Up/Down
@@ -2279,6 +2280,47 @@ def backtest_wallets(
     for r in data.get("results") or []:
         if r.get("status") == "ok":
             r["url"] = _wallet_url(r["address"], "backtest_wallets")
+    return {k: v for k, v in data.items() if not k.startswith("_")}
+
+
+@mcp.tool(title="Smart Money on a past day: since when, and was it on the list then (Premium)",
+          annotations=_read_only("Smart Money on a past day: since when, and was it on the list then (Premium)"))
+def smart_history(
+    addresses: Annotated[list[str], Field(description="1 to 50 wallet addresses (0x...). Get them from leaderboard, pnl_leaderboard or wallet_overview.", min_length=1, max_length=50)],
+    date: Annotated[str | None, Field(description="A day, YYYY-MM-DD, from 2026-09-27 on: every wallet then also gets smart_on_date. Omit for the periods only.")] = None,
+) -> Any:
+    """On which days up to 50 Polymarket wallets were on OrcaLayer's Smart
+    Money list, day by day since 2026-09-27 (Premium).
+
+    Use it for "since when is this wallet Smart Money", "was it on the list on
+    November 1", and to choose the wallets of a backtest: today's list is made
+    of wallets that have won since, so it should not pick the wallets of a past
+    day. Per wallet: `periods` (from and to, both included; to = null means it
+    is still on the list, or_earlier = true that it was on it before the first
+    day kept) and `days_smart`. No periods: never on the list since first_day.
+    A day is the list as it was early that day (UTC), so a wallet added today
+    shows from tomorrow on. `big_changes`: the days when the list was
+    recalculated and thousands of wallets came or left at once; a period that
+    starts or ends on such a day may come from that, not from the wallet's
+    trading.
+
+    Needs an OrcaLayer Premium API key (hosted server: the
+    ``Authorization: Bearer <key>`` header; stdio: ORCALAYER_API_KEY).
+    Without a key the result is a short notice, not an error.
+    """
+    key = _request_api_key()
+    if not key:
+        return _premium_notice("smart_history")
+    refs = list(dict.fromkeys(str(a).strip().lower() for a in addresses))
+    wrong = [a for a in refs if not _ADDRESS_RE.fullmatch(a)]
+    if not refs or len(refs) > 50 or wrong:
+        raise ToolError("addresses: 1 to 50 wallet addresses, each 0x and 40 hex characters" + (f"; not an address: {wrong[0][:60]}" if wrong else "")
+                        + ". wallet_overview gives the address of a nickname.")
+    if date and not _DAY_RE.fullmatch(date.strip()):
+        raise ToolError("date: a day as YYYY-MM-DD, from 2026-09-27 on.")
+    data = _premium_call(key, lambda c: c.smart_history(refs, date.strip() if date else None))
+    for r in data.get("wallets") or []:
+        r["url"] = _wallet_url(r["wallet"], "smart_history")
     return {k: v for k, v in data.items() if not k.startswith("_")}
 
 
@@ -2875,6 +2917,7 @@ with a server-side ?types=mint,merge filter; it trades speed for per-fill fideli
 - GET /api/v2/wallet/{address} — wallet profile + stats
 - GET /api/v2/wallet/{address}/positions — open positions
 - GET /api/v2/markets/search — market search
+- POST /api/v2/wallets/smart-history — on which days up to 500 wallets were on the Smart Money list, since 2026-09-27 (Premium)
 - GET /api/v2/wallet/{address}/copy-calculator — what a budget would have become copying a wallet (last 90 days; Premium: since June 2026)
 - GET /api/public/v1/whale-alerts — recent whale trades (Premium)
 
