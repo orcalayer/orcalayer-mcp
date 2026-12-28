@@ -1451,13 +1451,7 @@ def whale_alerts(
     # never a failure and never an API round-trip.
     key = _request_api_key()
     if not key:
-        return (
-            "whale_alerts is a Premium feature and needs an OrcaLayer API key. "
-            f"Get one at {_site_url('/pricing', 'whale_alerts')}. On the hosted server "
-            "(https://orcalayer.com/mcp) send it as the request header "
-            "`Authorization: Bearer <key>`; for the local stdio server set the "
-            "ORCALAYER_API_KEY environment variable."
-        )
+        return _premium_notice("whale_alerts")
 
     limit = max(1, min(limit, 50))
     minutes = max(1, min(minutes, 1440))
@@ -1519,12 +1513,90 @@ def whale_alerts(
 # Viktor's Premium plan, 03.11.2026 (backend c8fc488): both moved into Premium; the SDK has no methods for them yet, so
 # they go through its generic Premium GET (the site proxy forwards /api/public/v1/<path> to /api/v2/<path>).
 
+# 0.5.62 (r/mcp feedback): what a tool that needs a key says without one. An agent reads it and tells the person, so it names what the tool
+# gives, what can be had free right now and what that lacks, then where the key comes from. Facts only: no selling, no telling the agent to buy.
+# Every tool of _PREMIUM_TOOLS has a row (tests/test_key_notice.py); None = no free tool covers any of it.
+_KEY_NOTES: dict[str, tuple[str, str | None]] = {
+    "whale_alerts": (
+        "It lists recent single trades of Smart Money wallets across all markets, above a size you set, with the position after each.",
+        "market_consensus shows the last 24 hours of one market as totals per side, not single trades"),
+    "pnl_leaderboard": (
+        "It ranks wallets by realized profit inside a 7- or 30-day window.",
+        "leaderboard ranks wallets by lifetime profit, win rate, volume or trades, without a time window"),
+    "resolution_events": (
+        "It lists markets that were just proposed, disputed, resolved or reopened, within about 10 minutes.",
+        "market_consensus says whether one market is closed, without proposals or disputes"),
+    "price_levels": (
+        "It sets Polymarket's Bitcoin and Ethereum price-level markets against the chance implied by options, with the fill at your size.",
+        'markets (q "Bitcoin" or "Ethereum") lists them with the YES price only'),
+    "level_hits": (
+        "It lists the Bitcoin and Ethereum price levels Binance just touched and how Polymarket resolved them.", None),
+    "price_chance": (
+        "It gives OrcaLayer's own chance for one Bitcoin or Ethereum price question, by Kalshi's or Polymarket's settlement rules.",
+        "markets shows the YES price if Polymarket lists such a question, not a calculated chance"),
+    "target_vs_stop": (
+        "It gives the chance that a Bitcoin or Ethereum trade reaches its target first, its stop first, or neither within 1-24 hours.", None),
+    "track_trade": (
+        "It records a Bitcoin or Ethereum trade in your journal at the live price, with the market odds of that moment.", None),
+    "my_trades": (
+        "It lists the trades you recorded with track_trade, with the odds at entry and the result.", None),
+    "trade_stats": (
+        "It compares your closed tracked trades with what the market odds expected.", None),
+    "updown_rounds": (
+        "It shows the live crypto Up/Down round (BTC, ETH, SOL, XRP), recent results and the record of Smart Money's lean.",
+        'markets (q "Bitcoin Up or Down") lists the open rounds with the YES price, without the price to beat or results'),
+    "updown_round": (
+        "It shows one crypto Up/Down round: price to beat, result, Smart Money winners and losers, and who made the volume.",
+        "market_consensus shows the Smart Money split of that round's market, without who won or lost"),
+    "updown_participants": (
+        "It shows which groups trade crypto Up/Down (market makers, bots, Smart Money, others) and how each does after fees.", None),
+    "wallet_verdict": (
+        "It gives one label on whether a wallet is worth copying, with reasons for and against.",
+        "wallet_overview shows the same wallet's P&L, win rate and profit factor, without the label"),
+    "backtest_wallets": (
+        "It shows what the same stake on every resolved position of up to 10 wallets would have made.",
+        "wallet_overview and wallet_year show each wallet's own results, not a copy at an equal stake"),
+    "smart_history": (
+        "It shows on which days a wallet was on the Smart Money list, since 27 September 2026.",
+        "wallet_overview says whether a wallet is on the list now (is_smart), without past days"),
+    "copy_calculator": (
+        "It counts what a budget with a fixed bet would have become copying one wallet, at the prices a follower would have paid.",
+        "wallet_overview and wallet_year show the wallet's own results, not a follower's"),
+    "api_usage": (
+        "It shows today's requests against the limit, 30 days by address, and recent errors with what to do.", None),
+    "smart_money_vs_price": (
+        "It ranks open markets by the gap between where Smart Money's dollars lean and the price.",
+        "markets (min_whales) finds markets many Smart Money wallets hold, and market_consensus shows that gap one market at a time"),
+    "market_brief": (
+        "It puts one market into one answer: live order book, what a $100, $1,000 or $10,000 order would pay, Smart Money on each side, "
+        "settlement status.",
+        "market_consensus shows the price and the Smart Money split, without the order book, average entries or disputes"),
+    "weather_today": (
+        "It shows today's highest-temperature markets: the maximum so far, the buckets already out and the chance that the maximum stays.",
+        "weather_markets (with a city) shows today's readings and prices, without that chance"),
+    "weather_forecast": (
+        "It gives the chance of every temperature bucket today and the next days, next to the live bid and ask.",
+        "weather_markets (with a city) shows prices and only the most likely bucket with its chance"),
+    "kalshi_weather_forecast": (
+        "It gives the chance of every degree of the daily high or low for Kalshi's markets in 25 US cities.",
+        "weather_markets covers Polymarket's temperature markets only"),
+}
+# A pass bought over x402 is a Premium key for its time, so it opens every Premium tool. Not named where it is of little use: the trade
+# journal belongs to an account (a pass would open an empty one), and api_usage works with any key, also after a plan has ended.
+_NO_PASS_NOTE = frozenset({"track_trade", "my_trades", "trade_stats", "api_usage"})
+
+
 def _premium_notice(tool: str) -> str:
-    return (
-        f"{tool} is a Premium feature and needs an OrcaLayer API key. Get one at {_site_url('/pricing', tool)}. "
-        "On the hosted server (https://orcalayer.com/mcp) send it as the request header "
-        "`Authorization: Bearer <key>`; for the local stdio server set the ORCALAYER_API_KEY environment variable."
-    )
+    gives, free = _KEY_NOTES[tool]
+    any_key = tool == "api_usage"
+    return "\n".join(filter(None, (
+        f"{tool} needs an OrcaLayer API key" + ("; any key works, also one whose plan has ended." if any_key else " (Premium)."),
+        gives,
+        f"Free now: {free}." if free else "No free tool covers this.",
+        f"Key: {_site_url('/settings/developer' if any_key else '/pricing', tool)}",
+        None if tool in _NO_PASS_NOTE else f"An x402 pass works too ($1 for 24 hours, $5 for 7 days): {_SITE}/docs/api#x402-pass",
+        "Set ORCALAYER_API_KEY for the local server, or send Authorization: Bearer <key> to https://orcalayer.com/mcp.",
+    )))
 
 
 def _key_error(exc: AuthenticationError) -> ToolError:
