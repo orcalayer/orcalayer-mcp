@@ -29,6 +29,7 @@ import logging
 import os
 import re
 import threading
+import time
 import urllib.parse
 from contextvars import ContextVar
 from datetime import datetime, timezone
@@ -307,8 +308,36 @@ def _client() -> OrcaLayer:
 
 _SMART_SET = (
     "OrcaLayer's Smart Money set: wallets that pass the quality test in the orcalayer://methodology "
-    "resource (about 190K of ~1.66M scored wallets). It is a quality filter, not a size filter"
+    "resource{counts}. It is a quality filter, not a size filter"
 )
+
+# 0.5.66: how many wallets are scored and how many are Smart Money changes every night, so the API says it; a typed number was a month old
+_COUNTS_TTL_S, _COUNTS_RETRY_S = 6 * 3600, 300
+_counts: dict[str, Any] = {"next": 0.0, "now": None}
+
+
+def _wallet_counts() -> dict | None:
+    """{"smart", "scored", "day"} from the API, asked at most once in six hours; None when it does not answer: then the texts carry no number."""
+    if time.monotonic() >= _counts["next"]:
+        _counts["next"] = time.monotonic() + _COUNTS_RETRY_S          # set first: other calls do not ask at the same time
+        try:
+            d = _client_for(None, timeout=2)._get("site-stats")
+            smart, scored = int(d["smart_whales"]), int(d["farmers"]["ranked"])
+            if 0 < smart < scored:
+                _counts.update(now={"smart": smart, "scored": scored, "day": str(d.get("as_of") or "")[:10]}, next=time.monotonic() + _COUNTS_TTL_S)
+        except Exception:  # noqa: BLE001 - a note must not break the answer it explains
+            pass
+    return _counts["now"]
+
+
+def _with_counts(value: Any) -> Any:
+    """Notes with the {counts} of _SMART_SET filled in."""
+    if isinstance(value, dict):
+        return {k: _with_counts(v) for k, v in value.items()}
+    if not isinstance(value, str) or "{counts}" not in value:
+        return value
+    c = _wallet_counts()
+    return value.replace("{counts}", f" ({c['smart']:,} of {c['scored']:,} scored wallets" + (f" on {c['day']}" if c["day"] else "") + ")" if c else "")
 
 
 def _num(value: Any) -> Any:
@@ -597,7 +626,7 @@ def leaderboard(
         "notes": {
             "as_of": "as_of: the last nightly build of the ranking (UTC). Win rates, trades and labels are of that moment; total_pnl is read again during the day.",
             "total": (
-                "How many wallets match the filter. filter='smart' means " + _SMART_SET + "."
+                "How many wallets match the filter. filter='smart' means " + _with_counts(_SMART_SET) + "."
             ),
             "market_win_rate": _NOTE_MARKET_WIN_RATE,
             "profit_factor": (
@@ -889,7 +918,7 @@ def wallet_overview(
                    "market_win_rate are less certain." if stats.get("v5_low_confidence") else "")
             ),
             "is_smart": (
-                "is_smart: the wallet is in " + _SMART_SET + ". Its win-rate condition is market_win_rate of 55% "
+                "is_smart: the wallet is in " + _with_counts(_SMART_SET) + ". Its win-rate condition is market_win_rate of 55% "
                 "or more."
             ),
             "indexed_volume_usd": _NOTE_VOLUME,
@@ -1098,10 +1127,10 @@ def markets(
         "notes": {
             "price_as_of": (
                 "price_as_of: when price_yes and volume_usd were read from Polymarket (UTC). Markets that end more than 30 days from now are read about every 6 hours, "
-                "so say the time with the price; market_consensus of the same market has the same price. smart_wallets_as_of: the nightly count of holders. "
+                "so say the time with the price; market_consensus reads the price of its one market again. smart_wallets_as_of: the nightly count of holders. "
                 "searched_at: when the list of open markets was searched, also for an empty answer."
             ),
-            "smart_wallets_yes": _NOTE_SMART_WALLETS,
+            "smart_wallets_yes": _with_counts(_NOTE_SMART_WALLETS),
             "volume_usd": _NOTE_MARKET_VOLUME,
         },
     }
@@ -1142,7 +1171,7 @@ def _event_markets(event_slug: str, rows: list[dict]) -> dict:
                 f"computed per market, and each market's id here is a valid market reference for market_consensus. "
                 f"Listed: up to {_EVENT_MARKETS_SHOWN} markets with the largest volume."
             ),
-            "smart_wallets_yes": _NOTE_SMART_WALLETS,
+            "smart_wallets_yes": _with_counts(_NOTE_SMART_WALLETS),
             "volume_usd": _NOTE_MARKET_VOLUME,
         },
     }
@@ -1185,8 +1214,8 @@ _CONSENSUS_RULE = (
 )
 _CONSENSUS_NOTES = {
     "data_as_of": (
-        "data_as_of: each part has its own time (UTC), not the time you asked. price and volume: when they were read from Polymarket (markets that end more than 30 days "
-        "from now, about every 6 hours). positions: the last full read of the market's holders, behind head_count, capital_weighted, in_form_wallets and "
+        "data_as_of: each part has its own time (UTC), not the time you asked. price and volume: when they were read from Polymarket (older than 5 minutes: "
+        "read again for this answer; if Polymarket did not answer, the last ones we have). positions: the last full read of the market's holders, behind head_count, capital_weighted, in_form_wallets and "
         "market_makers; wallets that traded since are newer. last_24h: the end of that window. null = not known."
     ),
     "head_count": (
@@ -1258,7 +1287,8 @@ def market_consensus(
         return several
 
     try:
-        data = _client_for(key, timeout=_MARKET_LOOKUP_TIMEOUT).market(ref)
+        # 0.5.66: fresh_price = a price older than 5 minutes is read from Polymarket again for this one market
+        data = _client_for(key, timeout=_MARKET_LOOKUP_TIMEOUT)._get(f"market/{ref}", {"fresh_price": "true"})
     except OrcaLayerError as exc:
         if isinstance(exc.__cause__, httpx.TimeoutException):
             raise ToolError(f"No Polymarket market found for {ref!r} (lookup timed out). " + _MARKET_ACCEPTED)
@@ -1340,7 +1370,7 @@ def market_consensus(
         "in_form_wallets": _in_form(data.get("in_form")),
         "market_makers": _market_makers(data.get("market_makers")),
         "caveats": _CONSENSUS_RULE,
-        "notes": _CONSENSUS_NOTES,
+        "notes": _with_counts(_CONSENSUS_NOTES),
     }
 
 
@@ -1584,7 +1614,7 @@ def whale_alerts(
                 "whale.leaderboard_win_rate is the wallet's win rate, the same value as market_win_rate in the "
                 "leaderboard and wallet_overview tools (share of resolved markets in profit after exchange fees); "
                 "whale.total_pnl is the lifetime "
-                "P&L as Polymarket reports it; whale.is_smart: the wallet is in " + _SMART_SET + "."
+                "P&L as Polymarket reports it; whale.is_smart: the wallet is in " + _with_counts(_SMART_SET) + "."
             ),
             "trade": (
                 "trade.action BUY/SELL and side YES/NO of the fill, price per share (0-1), usd_amount; "
@@ -1764,12 +1794,13 @@ def pnl_leaderboard(
         "order": data.get("order"),
         "rows": [
             {k: r.get(k) for k in ("rank", "wallet", "pnl_usd", "pnl_polymarket_usd", "volume_usd", "trades", "resolved_markets",
-                                   "resolved_won", "pm_data_gap")}
+                                   "resolved_won", "win_rate", "pm_data_gap")}
             for r in data["rows"] if isinstance(r, dict)
         ],
         "notes": {
             "pnl_usd": "Realized PnL inside the window, after fees, from every settled market, claimed or not; not lifetime P&L.",
             "pnl_polymarket_usd": "The same window from Polymarket's own daily series; it counts some settled markets differently.",
+            "win_rate": "resolved_won / resolved_markets inside the window, %; not the wallet's lifetime win rate. null = nothing resolved in it.",
             "provisional": "true = the latest days can still gain wallets; final once as_of <= settled_through.",
             "pm_data_gap": "Non-null = Polymarket's own daily data has a gap for this wallet (missing volume, USD).",
             "wallet_pages": "https://orcalayer.com/wallet/<wallet> for the full profile.",
@@ -2568,6 +2599,8 @@ def copy_calculator(
         day = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%d %H:%M UTC") if t else None  # noqa: E731
         out["bets"] = [{"question": r["question"], "side": "YES" if r["side"] == "token1" else "NO", "time": day(r["time"]), "wallet_price": r["wallet_price"],
                         "your_price": r["your_price"], "status": r["status"], "pnl": r["pnl"], "closed": day(r["closed"])} for r in data["rows"][-bets:][::-1]]
+    if data.get("counted_at"):            # 0.5.66: the wallet's bets are read again after an hour
+        out["as_of"] = datetime.fromtimestamp(int(data["counted_at"]), timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
     out["url"] = _site_url(f"/wallet/{data['wallet']}/copy", "copy_calculator")
     return out
 
@@ -2934,8 +2967,7 @@ opinion on the Smart Money badge, and the lifetime P&L headline on a wallet
 page.
 
 ## Who is scored
-Only wallets with at least 10 resolved markets are scored (about 1.66M,
-November 2026).
+Only wallets with at least 10 resolved markets are scored{scored}.
 
 ## Smart money
 A wallet is flagged **smart money** only when ALL four hold:
@@ -2948,7 +2980,7 @@ A wallet is flagged **smart money** only when ALL four hold:
   reports, no more than three days old, is zero or negative, the badge is
   withheld. This check can only remove a badge, never grant one; it removes
   roughly one candidate in twenty.
-About 190K wallets qualify (November 2026).
+{smart}
 
 ## Farmer filter
 A farmer's fingerprint is an average buy price above 95c: such an average
@@ -3140,7 +3172,10 @@ Every endpoint with its parameters: https://orcalayer.com/api/openapi.json
     mime_type="text/markdown",
 )
 def methodology_resource() -> str:
-    return _METHODOLOGY
+    c = _wallet_counts()
+    day = f", {c['day']}" if c and c["day"] else ""
+    return (_METHODOLOGY.replace("{scored}", f"\n({c['scored']:,}{day})" if c else "")
+            .replace("{smart}\n", f"{c['smart']:,} wallets qualify{day and ' (' + day[2:] + ')'}.\n" if c else ""))
 
 
 @mcp.resource(

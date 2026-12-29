@@ -31,12 +31,15 @@ def case(request, monkeypatch):
     spec = CASES[request.param]
 
     class Client:
-        def market(self, ref):
-            assert ref == "1"
+        def _get(self, path, params=None):
+            if path == "site-stats":
+                return {"smart_whales": 7, "farmers": {"ranked": 70}, "as_of": "2026-01-02T03:04:05Z"}
+            assert (path, params) == ("market/1", {"fresh_price": "true"})
             return api_answer(**spec)
 
     monkeypatch.setattr(server, "_request_api_key", lambda: None)
     monkeypatch.setattr(server, "_client_for", lambda *a, **k: Client())
+    server._counts.update(next=0.0, now=None)
     tool = getattr(server.market_consensus, "fn", server.market_consensus)
     return request.param, spec, tool("1")
 
@@ -82,7 +85,7 @@ def test_the_rule_says_what_to_do(case):
 
 def test_the_texts_are_fixed_and_notes_explain_real_fields(case):
     _, _, out = case
-    assert out["caveats"] == server._CONSENSUS_RULE and out["notes"] == server._CONSENSUS_NOTES
+    assert out["caveats"] == server._CONSENSUS_RULE and "{counts}" not in str(out["notes"]) and "(7 of 70 scored wallets on 2026-01-02)" in out["notes"]["head_count"]
     fields = set(out) | set(out["head_count"]) | set(out["capital_weighted"])
     for key, text in out["notes"].items():
         assert key in fields, f"notes explains {key}, which is not in the answer"
