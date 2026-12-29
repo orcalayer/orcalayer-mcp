@@ -617,12 +617,12 @@ def leaderboard(
             "habits": w.get("habits") or [],
         })
     return {
-        "wallets": rows,
         "total": data.get("total"),
         "as_of": _utc(data.get("as_of")),
         "sort": data.get("sort", sort),
         "filter": "+".join(x for x in (("under_radar" if under_radar else filter), ("liquidity_provider" if liquidity_provider else ""),
                                        (f"habit:{habit}" if habit else "")) if x),
+        "wallets": rows,
         "notes": {
             "as_of": "as_of: the last nightly build of the ranking (UTC). Win rates, trades and labels are of that moment; total_pnl is read again during the day.",
             "total": (
@@ -860,6 +860,9 @@ def wallet_overview(
             "activity": _utc(data.get("as_of")),
             "realized_pnl_closed_7d_through": stats.get("pnl_day"),
         },
+        # True when heavy side-stats timed out: core stats are still
+        # valid, some derived fields may be missing.
+        "degraded": data.get("degraded", False),
         "performance": {
             "total_pnl": stats.get("total_pnl"),
             # 0.5.32: the overview now carries the real figure (orcalayer-main 10.12, backend 801e868): cashPnl of the wallet's live
@@ -896,11 +899,15 @@ def wallet_overview(
         "style": _style(data.get("style")),
         "liquidity_rewards": _liquidity(data.get("liquidity_rewards")),
         "habits": _habits(data.get("habits")),
-        # True when heavy side-stats timed out: core stats above are still
-        # valid, some derived fields may be missing.
-        "degraded": data.get("degraded", False),
         "as_of": data.get("as_of"),
         "notes": {
+            # first: the one note that can say something about THIS wallet
+            "profit_factor": (
+                "profit_factor: profits on the wallet's winning resolved markets divided by losses on its losing ones "
+                "(OrcaLayer's P&L after exchange fees), not capped. The leaderboard tool shows the same ratio capped at 99.99."
+                + (" For THIS wallet OrcaLayer's reconstruction and Polymarket's total differ in sign, so profit_factor and "
+                   "market_win_rate are less certain." if stats.get("v5_low_confidence") else "")
+            ),
             "data_as_of": _NOTE_DATA_AS_OF,
             "total_pnl": _NOTE_PNL,
             "pnl_7d": (
@@ -911,12 +918,6 @@ def wallet_overview(
                 "; open positions are not in it, so it differs from pnl_7d; null when not collected yet."
             ),
             "market_win_rate": _NOTE_MARKET_WIN_RATE,
-            "profit_factor": (
-                "profit_factor: profits on the wallet's winning resolved markets divided by losses on its losing ones "
-                "(OrcaLayer's P&L after exchange fees), not capped. The leaderboard tool shows the same ratio capped at 99.99."
-                + (" For THIS wallet OrcaLayer's reconstruction and Polymarket's total differ in sign, so profit_factor and "
-                   "market_win_rate are less certain." if stats.get("v5_low_confidence") else "")
-            ),
             "is_smart": (
                 "is_smart: the wallet is in " + _with_counts(_SMART_SET) + ". Its win-rate condition is market_win_rate of 55% "
                 "or more."
@@ -1054,13 +1055,13 @@ def wallet_positions(
     ]
     return {
         "as_of": _utc(data.get("as_of")),
-        "positions": shown,
         "shown": len(shown),
         "total_open": total,
         "more_not_shown": max(0, total - len(shown)),
         "url": _wallet_url(ref, "wallet_positions"),
         "notes": {"as_of": "as_of: when the positions and prices were read from Polymarket (UTC). null = Polymarket did not answer and this is OrcaLayer's own "
                            "estimate from its trade index, which can lag."},
+        "positions": shown,
     }
 
 
@@ -1120,7 +1121,6 @@ def markets(
         for m in (data.get("markets", []) or [])
     ]
     return {
-        "markets": shown,
         "total": data.get("total"),
         "smart_wallets_as_of": _utc(data.get("whales_as_of")),
         "searched_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -1133,6 +1133,7 @@ def markets(
             "smart_wallets_yes": _with_counts(_NOTE_SMART_WALLETS),
             "volume_usd": _NOTE_MARKET_VOLUME,
         },
+        "markets": shown,
     }
 
 
@@ -1152,6 +1153,15 @@ def _event_markets(event_slug: str, rows: list[dict]) -> dict:
     return {
         "event": event_slug,
         "markets_in_event": len(rows),
+        "notes": {
+            "event": (
+                f"{event_slug!r} is a Polymarket event that groups {len(rows)} open markets; the consensus is "
+                f"computed per market, and each market's id here is a valid market reference for market_consensus. "
+                f"Listed: up to {_EVENT_MARKETS_SHOWN} markets with the largest volume."
+            ),
+            "smart_wallets_yes": _with_counts(_NOTE_SMART_WALLETS),
+            "volume_usd": _NOTE_MARKET_VOLUME,
+        },
         "markets": [
             {
                 "id": r.get("id"),
@@ -1165,15 +1175,6 @@ def _event_markets(event_slug: str, rows: list[dict]) -> dict:
             }
             for r in rows[:_EVENT_MARKETS_SHOWN]
         ],
-        "notes": {
-            "event": (
-                f"{event_slug!r} is a Polymarket event that groups {len(rows)} open markets; the consensus is "
-                f"computed per market, and each market's id here is a valid market reference for market_consensus. "
-                f"Listed: up to {_EVENT_MARKETS_SHOWN} markets with the largest volume."
-            ),
-            "smart_wallets_yes": _with_counts(_NOTE_SMART_WALLETS),
-            "volume_usd": _NOTE_MARKET_VOLUME,
-        },
     }
 
 
@@ -1329,12 +1330,10 @@ def market_consensus(
             "end_date": mkt.get("end_date"),
             "closed": bool(mkt.get("closed")),
         },
-        "data_as_of": {
-            "price": _utc(mkt.get("price_as_of")),
-            "volume": _utc(mkt.get("volume_as_of")),
-            "positions": _utc((data.get("as_of") or {}).get("positions")),
-            "last_24h": _utc((data.get("as_of") or {}).get("flow_24h")),
-        },
+        # 0.5.69: some clients cut a long answer at its end, so what changes the reading of the numbers stands before them
+        "reads_disagree": None if differ is None else bool(differ),
+        "reads_gap_pp": None if differ is None else round(head_yes_pct - cap_yes_pct, 1),
+        "caveats": _consensus_caveats(differ, price_yes),
         "head_count": {
             # 0.5.61: the names the markets tool uses; yes_whales / no_whales are the same numbers under their old names
             "smart_wallets_yes": whales.get("yes"),
@@ -1358,6 +1357,12 @@ def market_consensus(
             "all_whales_no_invested_usd": round(all_no, 2),
             "all_whales_yes_pct": _pct(all_yes, all_no),
         },
+        "data_as_of": {
+            "price": _utc(mkt.get("price_as_of")),
+            "volume": _utc(mkt.get("volume_as_of")),
+            "positions": _utc((data.get("as_of") or {}).get("positions")),
+            "last_24h": _utc((data.get("as_of") or {}).get("flow_24h")),
+        },
         "divergence_pp": {
             "head_count_vs_price": (
                 round(head_yes_pct - price_pct, 1)
@@ -1373,9 +1378,6 @@ def market_consensus(
         "last_24h": data.get("smart_money_24h"),
         "in_form_wallets": _in_form(data.get("in_form")),
         "market_makers": _market_makers(data.get("market_makers")),
-        "reads_disagree": None if differ is None else bool(differ),
-        "reads_gap_pp": None if differ is None else round(head_yes_pct - cap_yes_pct, 1),
-        "caveats": _consensus_caveats(differ, price_yes),
         "notes": _CONSENSUS_NOTES,
     }
 
@@ -1425,8 +1427,8 @@ def isw_frontline(
         counts: dict[str, int] = {}
         for r in rows:
             counts[r.get("worst_threat") or "?"] = counts.get(r.get("worst_threat") or "?", 0) + 1
-        return {"as_of": _oldest(r.get("last_check") for r in rows), "cities": rows, "shown": len(rows), "by_worst_threat": counts,
-                "page": _site_url("/territory", "isw_frontline"), "notes": {"isw": _ISW_NOTE}}
+        return {"as_of": _oldest(r.get("last_check") for r in rows), "shown": len(rows), "by_worst_threat": counts,
+                "page": _site_url("/territory", "isw_frontline"), "notes": {"isw": _ISW_NOTE}, "cities": rows}
     name = str(city).strip()
     try:
         d = _client_for(None)._get(f"isw/city/{urllib.parse.quote(name, safe='')}", {"days": max(1, min(days, 400))})
@@ -1448,8 +1450,8 @@ def isw_frontline(
               for e in (d.get("events") or [])[:30]]
     return {"city": d.get("city"), "worst_threat": d.get("worst_threat"), "coordinates": d.get("coordinates"),
             "as_of": _utc(d.get("last_check")), "last_check": _iso_utc(d.get("last_check")) or d.get("last_check"), "stale": d.get("stale"),
-            "markets": subs, "events": events, "events_days": d.get("events_days"),
-            "page": _site_url("/territory", "isw_frontline", src), "notes": {"isw": _ISW_NOTE}}
+            "page": _site_url("/territory", "isw_frontline", src), "notes": {"isw": _ISW_NOTE},
+            "markets": subs, "events_days": d.get("events_days"), "events": events}
 
 
 _WEATHER_NOTE = (
@@ -1507,10 +1509,11 @@ def weather_markets(
                 "open_volume_usd": _num(r.get("event_volume")), "open_markets": r.get("n_events"),
                 "url": _site_url(f"/weather/{r.get('slug')}", "weather_markets", src)} for r in rows]
         t = d.get("totals") or {}
-        return {"as_of": built, "cities": out, "shown": len(out),
+        return {"as_of": built, "shown": len(out),
                 "totals": {k: t.get(k) for k in ("n_cities", "live_events", "open_volume", "vol_24h")},
                 "notes": {"as_of": "as_of: when this list was built (UTC); observed_at: the station's last reading; price_as_of: when the price was read.",
-                          "weather": _WEATHER_NOTE}}
+                          "weather": _WEATHER_NOTE},
+                "cities": out}
     slug = _weather_slug(city)
     d = _anon_get(f"weather/city/{slug}")
     c, truth = d.get("city") or {}, d.get("truth") or {}
@@ -1537,11 +1540,11 @@ def weather_markets(
                            "updated_at": today.get("updated_at")},
         "latest_reading": d.get("latest_metar"), "conditions": d.get("conditions"),
         "yesterday": d.get("truth_yesterday"), "daily_high_window": d.get("peak_window"), "climate_normals": d.get("climo"),
+        "page": _site_url(f"/weather/{slug}", "weather_markets", src),
+        "notes": {"weather": _WEATHER_NOTE},
         "markets": markets,
         "largest_positions": [{k: x.get(k) for k in ("name", "wallet", "smart", "position", "bucket", "price", "size_usd")}
                               | {"url": _wallet_url(x.get("wallet"), "weather_markets", src)} for x in top],
-        "page": _site_url(f"/weather/{slug}", "weather_markets", src),
-        "notes": {"weather": _WEATHER_NOTE},
     }
 
 
