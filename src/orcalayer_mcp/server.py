@@ -45,10 +45,32 @@ from starlette.datastructures import Headers
 
 from orcalayer import (
     AuthenticationError,
-    OrcaLayer,
+    OrcaLayer as _SdkClient,
     OrcaLayerError,
     WalletComputingError,
 )
+
+_NOT_IN_A_REFERENCE = re.compile(r"[/\\\\?#\x00-\x1f\x7f]")
+
+
+def _is_plain(path: str) -> bool:
+    """True when every part of a request path is one plain name: nothing in it can point to another address of the API."""
+    parts = [urllib.parse.unquote(p) for p in path.split("/")]
+    return not any(p.strip() in ("", ".", "..") or _NOT_IN_A_REFERENCE.search(p) for p in parts)
+
+
+class OrcaLayer(_SdkClient):
+    """The SDK client; what a caller typed (a name, a slug, a city) stays one part of the request path (0.5.64)."""
+
+    def _get(self, path: str, *args: Any, **kwargs: Any) -> Any:
+        if not _is_plain(path):
+            raise ToolError("Not a valid reference: a wallet, market or city name has no slashes, question marks or # signs.")
+        return super()._get(path, *args, **kwargs)
+
+    def _premium_write(self, method: str, path: str, *args: Any, **kwargs: Any) -> Any:
+        if not _is_plain(path):
+            raise ToolError("Not a valid reference.")
+        return super()._premium_write(method, path, *args, **kwargs)
 
 # 0.5.48: Claude Code loads only the tool names and this text at the start of a session (cut at 2,048 characters before v2.1.296), so it says
 # first when to use the server and which questions the free tools answer. Keep it under 2,048.
@@ -424,6 +446,8 @@ def _wallet_ref(address: str | int) -> str:
         raise ToolError(
             f"{a!r} is not a valid wallet address: a Polygon address is 0x followed by 40 hexadecimal characters."
         )
+    if not _is_plain(a):
+        raise ToolError("Not a wallet address or a Polymarket username. Accepted: 0x followed by 40 hexadecimal characters, or a username.")
     return a
 
 
@@ -1640,8 +1664,8 @@ def pnl_leaderboard(
     (Premium).
 
     Who made (or lost) the most over the last week or month, not over all
-    time. Realized PnL is Polymarket's own definition: a position counts when
-    its market resolves or when it is sold, after fees. Rankings are rebuilt
+    time. Realized PnL: a position counts when its market resolves (claimed
+    or not) or when it is sold, after fees. Rankings are rebuilt
     every night; every response carries the exact UTC window and whether the
     latest days are still provisional. Methodology:
     https://orcalayer.com/docs#window-pnl
@@ -1674,12 +1698,13 @@ def pnl_leaderboard(
                                             "provisional", "settled_through", "ranked_count")},
         "order": data.get("order"),
         "rows": [
-            {k: r.get(k) for k in ("rank", "wallet", "pnl_usd", "volume_usd", "trades", "resolved_markets",
+            {k: r.get(k) for k in ("rank", "wallet", "pnl_usd", "pnl_polymarket_usd", "volume_usd", "trades", "resolved_markets",
                                    "resolved_won", "pm_data_gap")}
             for r in data["rows"] if isinstance(r, dict)
         ],
         "notes": {
-            "pnl_usd": "Realized PnL inside the window, after fees (Polymarket's definition); not lifetime P&L.",
+            "pnl_usd": "Realized PnL inside the window, after fees, from every settled market, claimed or not; not lifetime P&L.",
+            "pnl_polymarket_usd": "The same window from Polymarket's own daily series; it counts some settled markets differently.",
             "provisional": "true = the latest days can still gain wallets; final once as_of <= settled_through.",
             "pm_data_gap": "Non-null = Polymarket's own daily data has a gap for this wallet (missing volume, USD).",
             "wallet_pages": "https://orcalayer.com/wallet/<wallet> for the full profile.",
@@ -2635,7 +2660,13 @@ def market_brief(
         for side in ("yes", "no"):
             for w in ((data.get("smart_money") or {}).get(side) or {}).get("top") or []:
                 w["url"] = _wallet_url(w.get("wallet"), "market_brief")
+        data["notes"] = {"top_holders": _BRIEF_HOLDER_NOTE}
     return data
+
+
+# 0.5.63: an agent read a holder's lifetime profit as the profit on the market it asked about
+_BRIEF_HOLDER_NOTE = ("In smart_money.yes.top and smart_money.no.top, pnl_usd and win_rate are the wallet's record over its whole history, "
+                      "not its result on this market; usd is what it paid for the position here and avg_entry its average price.")
 
 
 @mcp.tool(title="Highest temperature today: what is already decided (Premium)",
