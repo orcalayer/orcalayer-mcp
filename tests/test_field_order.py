@@ -36,6 +36,9 @@ class Client:
     def wallet_overview(self, ref, **kwargs):
         return {"profile": {"proxy_wallet": WALLET}, "stats": {"v5_low_confidence": True, "profit_factor": 1.5}, "degraded": True}
 
+    def whale_alerts(self, *args, **kwargs):
+        return {"alerts": [{"a": 1}], "params": {"n": 1}}
+
     def markets(self, q, **kwargs):
         return {"markets": [{"id": str(i), "question": "q", "whales_yes": 1, "whales_no": 2} for i in range(3)], "total": 3}
 
@@ -93,3 +96,50 @@ def test_the_overview_says_early_what_is_wrong_with_this_wallet():
     keys = list(out)
     assert out["degraded"] is True and keys.index("degraded") < keys.index("performance")
     assert "For THIS wallet" in out["notes"][next(iter(out["notes"]))]
+
+
+# ── premium tools (0.5.70) ───────────────────────────────────────────────────
+ROW = [{"a": 1}]
+PREMIUM = [      # tool, arguments, what the API answers, the long parts, what must stand before them
+    ("whale_alerts", {}, {}, ["alerts"], ["count", "params", "notes"]),
+    ("pnl_leaderboard", {}, {"rows": ROW, "order": "best"}, ["rows"], ["window", "order", "notes"]),
+    ("resolution_events", {}, {"events": ROW}, ["events"], ["count", "has_more", "notes"]),
+    ("price_levels", {}, {"levels": [{"market_id": "1"}]}, ["levels"], ["count", "truncated", "notes"]),
+    ("level_hits", {}, {"hits": ROW}, ["hits"], ["count", "has_more", "notes"]),
+    ("my_trades", {}, {"trades": ROW}, ["trades"], ["count", "notes"]),
+    ("trade_stats", {}, {"overall": 1, "by_asset": ROW, "by_side": ROW, "by_window": ROW, "note": "n"}, ["by_asset", "by_side", "by_window"], ["overall", "note"]),
+    ("updown_rounds", {}, {}, ["series"], ["days", "count", "notes"]),
+    ("updown_rounds", {"series": "btc-5m"}, {"rounds": [{"slug": "s"}]}, ["rounds"], ["count", "has_more", "notes"]),
+    ("updown_round", {"round": "btc-updown-5m-1797332100"}, {"state": "live", "odds": [[1, 0.5], [2, 0.6]]}, ["up_price"], ["result", "notes"]),
+    ("updown_participants", {}, {"series": ROW, "as_of": "t", "note": "n"}, ["series"], ["as_of", "note", "notes"]),
+    ("backtest_wallets", {"addresses": [WALLET]}, {"results": [{"status": "none"}], "assumptions": ["a"]}, ["results"], ["assumptions"]),
+    ("smart_history", {"addresses": [WALLET]}, {"wallets": [{"wallet": WALLET}], "big_changes": ROW}, ["wallets"], ["big_changes"]),
+    ("api_usage", {}, {"days": ROW, "endpoints": ROW, "errors": ROW, "how_counted": "h"}, ["errors", "days", "endpoints"], ["how_counted", "url"]),
+    ("smart_money_vs_price", {}, {"markets": [{"market_id": "1"}], "rules": {"r": 1}, "note": "n"}, ["markets"], ["rules", "note"]),
+    ("market_brief", {"market": "1"}, {"market": {"id": "1"}, "smart_money": {"yes": {"top": ROW}}, "how_to_read": "h"}, ["smart_money"], ["market", "how_to_read", "notes"]),
+    ("weather_today", {}, {"cities": ROW, "how_to_read": "h"}, ["cities"], ["how_to_read"]),
+    ("weather_today", {"city": "town"}, {"buckets": [{"market_id": "1"}], "how_to_read": "h"}, ["buckets"], ["how_to_read"]),
+    ("weather_forecast", {}, {"forecasts": [{"buckets": [{"market_id": "1"}]}], "how_to_read": "h"}, ["forecasts"], ["how_to_read"]),
+    ("kalshi_weather_forecast", {}, {"forecasts": ROW, "how_to_read": "h", "official_rules": {"note": "n"}, "note": "n"}, ["forecasts"], ["how_to_read", "official_rules", "note"]),
+]
+
+
+@pytest.mark.parametrize("tool, arguments, answer, lists, before", PREMIUM, ids=[f"{row[0]}-{'-'.join(row[1]) or 'all'}" for row in PREMIUM])
+def test_premium_lists_come_after_what_explains_them(monkeypatch, tool, arguments, answer, lists, before):
+    fresh = lambda *a, **k: json.loads(json.dumps(answer))          # noqa: E731
+    monkeypatch.setattr(server, "_request_api_key", lambda: "k")
+    monkeypatch.setattr(server, "_premium_get", fresh)
+    monkeypatch.setattr(server, "_premium_call", fresh)
+    monkeypatch.setattr(server, "_ud_series_list", lambda key: [{"series": "btc-5m", "live": {"slug": "s"}}])
+    monkeypatch.setattr(server, "_resolve_market", lambda market, key: ("1", None))
+    out = ask(tool, **arguments)
+    keys = list(out)
+    assert all(out[name] for name in lists), "the ready answer has no rows, so the test checks nothing"
+    first = min(keys.index(name) for name in lists)
+    assert [name for name in before if keys.index(name) > first] == []
+
+
+def test_moving_the_long_parts_loses_nothing():
+    data = {"a": [1], "b": 2, "c": [3], "d": None}
+    assert list(server._lists_last(data, "c", "a", "missing")) == ["b", "d", "c", "a"] and server._lists_last(data, "a") == data
+    assert server._lists_last([1], "a") == [1] and server._lists_last(None, "a") is None

@@ -1614,7 +1614,7 @@ def whale_alerts(
         if ts:
             a["time_utc"] = datetime.fromtimestamp(int(ts), tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         alerts.append(a)
-    return {
+    return _lists_last({
         "alerts": alerts,
         "count": data.get("count", len(alerts)),
         "params": data.get("params"),
@@ -1630,7 +1630,7 @@ def whale_alerts(
                 "trade.position_now is the wallet's position on that market after the trade."
             ),
         },
-    }
+    }, "alerts")
 
 
 # ── Premium: window PnL and market resolution events (0.5.11) ────────────────
@@ -1737,6 +1737,13 @@ def _key_error(exc: AuthenticationError) -> ToolError:
     return ToolError(f"Your API key is valid but your plan does not include Premium access. Upgrade at {_site_url('/pricing', 'premium_upgrade')}.")
 
 
+def _lists_last(data: Any, *names: str) -> Any:
+    """The same answer with its long parts at the end: some clients cut a long answer there, so the notes stand before them (0.5.70)."""
+    if not isinstance(data, dict):
+        return data
+    return {k: v for k, v in data.items() if k not in names} | {k: data[k] for k in names if k in data}
+
+
 def _premium_get(key: str, path: str, params: dict) -> Any:
     try:
         return _client_for(key)._get(path, params, premium_only=True)
@@ -1797,7 +1804,7 @@ def pnl_leaderboard(
     })
     if not isinstance(data, dict) or not isinstance(data.get("rows"), list):
         return data
-    return {
+    return _lists_last({
         "window": {k: data.get(k) for k in ("as_of", "window", "window_start_utc", "window_end_utc",
                                             "provisional", "settled_through", "ranked_count")},
         "order": data.get("order"),
@@ -1814,7 +1821,7 @@ def pnl_leaderboard(
             "pm_data_gap": "Non-null = Polymarket's own daily data has a gap for this wallet (missing volume, USD).",
             "wallet_pages": "https://orcalayer.com/wallet/<wallet> for the full profile.",
         },
-    }
+    }, "rows")
 
 
 _RESOLUTION_TYPES = ("proposed", "disputed", "resolved", "reopened")
@@ -1857,7 +1864,7 @@ def resolution_events(
     })
     if not isinstance(data, dict) or not isinstance(data.get("events"), list):
         return data
-    return {
+    return _lists_last({
         "events": data["events"],
         "count": len(data["events"]),
         "has_more": data.get("has_more"),
@@ -1868,7 +1875,7 @@ def resolution_events(
             "detected_at": "When OrcaLayer saw the change (within ~10 min of it on Polymarket).",
             "market": "market.id opens at https://orcalayer.com/market/<id>; market.volume is lifetime traded volume, USD.",
         },
-    }
+    }, "events")
 
 
 _PP_LADDERS = ("weekly", "monthly", "year", "quarterly", "daily", "daily_touch")   # 0.5.26: + daily_touch («reach / dip to $X on <day>»)
@@ -1950,7 +1957,7 @@ def price_levels(
     if not isinstance(data, dict) or not isinstance(data.get("levels"), list):
         return data
     rows = [_pp_level(x) for x in data["levels"]]
-    return {
+    return _lists_last({
         "asset": a, "updated": (data.get("assets") or {}).get(a), "count": len(rows), "levels": rows[:limit],
         "truncated": len(rows) > limit,
         "notes": {
@@ -1960,7 +1967,7 @@ def price_levels(
                      "https://orcalayer.com/bitcoin-price-prediction/trader.",
             "history": "Hourly gap history for one level: the API /price-prediction/levels/<market_id>/gap-history (30 days).",
         },
-    }
+    }, "levels")
 
 
 @mcp.tool(title="Bitcoin / Ethereum price levels touched (Premium)",
@@ -1990,9 +1997,10 @@ def level_hits(
         "asset": a.lower() if a == "ALL" else a, "since": since or None, "limit": max(1, min(int(limit), 100))})
     if not isinstance(data, dict) or not isinstance(data.get("hits"), list):
         return data
-    return {"hits": data["hits"], "count": len(data["hits"]), "has_more": data.get("has_more"),
+    return {"count": len(data["hits"]), "has_more": data.get("has_more"),
             "notes": {"resolution": "polymarket_resolution: yes / no / pending (not settled yet) / other.",
-                      "push": "The same items can be pushed to your server: webhook event level_hit (Premium: up to 20 levels)."}}
+                      "push": "The same items can be pushed to your server: webhook event level_hit (Premium: up to 20 levels)."},
+            "hits": data["hits"]}
 
 
 @mcp.tool(title="Bitcoin / Ethereum: the chance of one price question (Premium)",
@@ -2187,9 +2195,10 @@ def my_trades(
     data = _premium_get(key, "price-prediction/trades", {"status": st, "limit": max(1, min(int(limit), 100))})
     if not isinstance(data, dict) or not isinstance(data.get("trades"), list):
         return data
-    return {"trades": data["trades"], "count": len(data["trades"]),
+    return {"count": len(data["trades"]),
             "notes": {"result": "status: open, target (target first), stop (stop first), none (neither in the window).",
-                      "same_minute": "true = target and stop in the same candle, counted as the stop."}}
+                      "same_minute": "true = target and stop in the same candle, counted as the stop."},
+            "trades": data["trades"]}
 
 
 @mcp.tool(title="Do I beat the market? Tracked trade statistics (Premium)",
@@ -2208,7 +2217,7 @@ def trade_stats() -> Any:
     if not key:
         return _premium_notice("trade_stats")
     data = _premium_get(key, "price-prediction/trades/stats", {})
-    return data.get("data", data) if isinstance(data, dict) else data
+    return _lists_last(data.get("data", data) if isinstance(data, dict) else data, "by_asset", "by_side", "by_window")
 
 
 # ── Crypto Up/Down (0.5.37, 15.12.2026) ──────────────────────────────────────
@@ -2282,7 +2291,7 @@ def updown_rounds(
                         "live": {k: live.get(k) for k in ("slug", "start_ts", "end_ts", "ptb", "state")} if live else None,
                         "next": x.get("next"), "record": rec.get(x.get("series")),
                         "url": _site_url(f"/up-down/{x.get('series')}", "updown_rounds")})
-        return {"days": days, "series": out, "count": len(out), "notes": notes}
+        return {"days": days, "count": len(out), "notes": notes, "series": out}
     rounds = _premium_get(key, "crypto-updown/rounds", {"series": s, "limit": max(1, min(int(limit), 100))})
     rows = []
     for r in (rounds.get("rounds") or []) if isinstance(rounds, dict) else []:
@@ -2294,8 +2303,8 @@ def updown_rounds(
     notes["rounds"] = ("smart = Smart Money wallets in the round (n, won_n, net_pnl in USD); lean_before_start = their money on "
                        "Up / Down before the start (up_pct). state: live / resolving / confirmed. Details of one round: updown_round.")
     return {"series": s, "live": cur.get("live"), "next": cur.get("next"), "record": rec.get(s), "days": days,
-            "rounds": rows, "count": len(rows), "has_more": rounds.get("has_more") if isinstance(rounds, dict) else None,
-            "url": _site_url(f"/up-down/{s}", "updown_rounds"), "notes": notes}
+            "count": len(rows), "has_more": rounds.get("has_more") if isinstance(rounds, dict) else None,
+            "url": _site_url(f"/up-down/{s}", "updown_rounds"), "notes": notes, "rounds": rows}
 
 
 @mcp.tool(title="One crypto Up/Down round: result, Smart Money winners and losers, odds path (Premium)",
@@ -2358,7 +2367,7 @@ def updown_round(
     out["notes"] = {"up_price": "Polymarket's price of Up, 0-1 (= the market's chance of Up); path is [unix seconds, price].",
                     "smart_money": "Smart Money = OrcaLayer's label for wallets profitable over their whole Polymarket record.",
                     "volume_share_pct_by_type": "Share of the round's volume, %."}
-    return out
+    return _lists_last(out, "smart_money", "volume_share_pct_by_type", "up_price")
 
 
 @mcp.tool(title="Who trades crypto Up/Down and who makes money (Premium)",
@@ -2386,7 +2395,7 @@ def updown_participants(
         data["notes"] = {"volume": "Volume counts both sides of every trade, so it is about twice the market volume.",
                          "types": "As of the last nightly classification; Smart Money = OrcaLayer label over the whole Polymarket record.",
                          "url": _site_url("/up-down", "updown_participants")}
-    return data
+    return _lists_last(data, "series")
 
 
 # ── tool list per caller (0.5.7) ─────────────────────────────────────────────
@@ -2501,7 +2510,7 @@ def backtest_wallets(
     for r in data.get("results") or []:
         if r.get("status") == "ok":
             r["url"] = _wallet_url(r["address"], "backtest_wallets")
-    return {k: v for k, v in data.items() if not k.startswith("_")}
+    return _lists_last({k: v for k, v in data.items() if not k.startswith("_")}, "results")
 
 
 @mcp.tool(title="Smart Money on a past day: since when, and was it on the list then (Premium)",
@@ -2542,7 +2551,7 @@ def smart_history(
     data = _premium_call(key, lambda c: c.smart_history(refs, date.strip() if date else None))
     for r in data.get("wallets") or []:
         r["url"] = _wallet_url(r["wallet"], "smart_history")
-    return {k: v for k, v in data.items() if not k.startswith("_")}
+    return _lists_last({k: v for k, v in data.items() if not k.startswith("_")}, "wallets")
 
 
 _COPY_WAYS = {"bot": "a bot, 5 seconds behind (10 during a game)", "hand": "by hand, 1 minute later", "later5": "5 minutes later", "later30": "30 minutes later"}
@@ -2635,7 +2644,7 @@ def api_usage(
         return _premium_notice("api_usage")
     data = _premium_call(key, lambda c: c.usage(recent=recent))
     data["url"] = "https://orcalayer.com/settings/developer"
-    return data
+    return _lists_last(data, "errors", "keys", "days", "endpoints")
 
 
 @mcp.tool(title="A wallet's 2026 in review", annotations=_read_only("A wallet's 2026 in review"))
@@ -2721,7 +2730,7 @@ def smart_money_vs_price(
     if isinstance(data, dict):
         for m in data.get("markets") or []:
             m["url"] = _market_url(m.get("market_id"), "smart_money_vs_price")
-    return data
+    return _lists_last(data, "markets")
 
 
 @mcp.tool(title="One market in one call: price, fills, Smart Money, settlement (Premium)",
@@ -2768,7 +2777,7 @@ def market_brief(
             for w in ((data.get("smart_money") or {}).get(side) or {}).get("top") or []:
                 w["url"] = _wallet_url(w.get("wallet"), "market_brief")
         data["notes"] = {"top_holders": _BRIEF_HOLDER_NOTE}
-    return data
+    return _lists_last(data, "smart_money")
 
 
 # 0.5.63: an agent read a holder's lifetime profit as the profit on the market it asked about
@@ -2809,11 +2818,11 @@ def weather_today(
         if isinstance(data, dict):
             for b in data.get("buckets") or []:
                 b["url"] = _market_url(b.get("market_id"), "weather_today")
-        return data
+        return _lists_last(data, "buckets")
     st = str(status or "all").strip().lower()
     if st not in ("all", "decided", "almost_decided", "likely", "open", "too_early"):
         raise ToolError("status must be all, decided, almost_decided, likely, open or too_early.")
-    return _premium_get(key, "weather/today", {"status": st, "limit": max(1, min(int(limit), 60))})
+    return _lists_last(_premium_get(key, "weather/today", {"status": st, "limit": max(1, min(int(limit), 60))}), "cities")
 
 
 @mcp.tool(title="Temperature forecast: the chance of every bucket (Premium)",
@@ -2853,7 +2862,7 @@ def weather_forecast(
             for b in f.get("buckets") or []:
                 b["url"] = _market_url(b.get("market_id"), "weather_forecast")
                 b.pop("polymarket_url", None)
-    return data
+    return _lists_last(data, "forecasts")
 
 
 @mcp.tool(title="Kalshi temperature markets: the chance of every degree (Premium)",
@@ -2893,7 +2902,7 @@ def kalshi_weather_forecast(
     unknown = [n for n in names if n not in _KALSHI_CITIES]
     if unknown:
         raise ToolError(f"No Kalshi temperature forecast for {', '.join(unknown)}. Cities: {', '.join(_KALSHI_CITIES)}.")
-    return _premium_get(key, "weather/kalshi/forecast", {"day": d, "kind": k, "city": ",".join(names) or None})
+    return _lists_last(_premium_get(key, "weather/kalshi/forecast", {"day": d, "kind": k, "city": ",".join(names) or None}), "forecasts")
 
 
 # ── prompts ──────────────────────────────────────────────────────────────────
