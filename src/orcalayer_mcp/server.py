@@ -1208,6 +1208,11 @@ def _resolve_market(market: str | int, key: str | None) -> tuple[str, dict | Non
 # point to different sides, a cheap YES has a line of its own, and the full definitions are in the methodology resource.
 _CONSENSUS_BASE = "Neither read is evidence that the market is mispriced."
 _CONSENSUS_DISAGREE = ("Wallets and dollars point to different sides: rely on the dollars (capital_weighted); a few large positions may be behind them.")
+# 0.5.68: the same side can still be another picture. The market of the r/mcp post had 66.8 % of the wallets and 53.0 % of the dollars on YES: two to one against almost
+# even. A plain gap does not separate it: on 2,095 open markets with YES at 15-85c a gap of 13 points or more comes in 61 %, of 30 or more in 34 %. «One clear, the
+# other near even» plus «different sides» comes in 32 % (19 % sides, 13 % this) and has that market in it.
+_CONSENSUS_AMOUNTS = ("Wallets and dollars lean by different amounts, one clearly and the other barely: rely on the dollars (capital_weighted).")
+_CLEAR_PP, _EVEN_PP = 15, 5          # points from 50: a clear lean is 65 % or more on a side, near even is 45-55 %
 # 29.12.2026, 1,493 open markets with YES at 1-15c: more dollars on NO in 83 %, more wallets on YES in 30 % (78 % of those over $1M traded). There is no such line for
 # a cheap NO: of 267 markets with YES at 85-99c more dollars were on YES in 92 %, but more wallets on NO only in 11 %.
 _CONSENSUS_CHEAP_YES = ("YES is under 15c: more wallets on YES and more dollars on NO are common here and are not a signal; compare smart_yes_pct with the price.")
@@ -1216,23 +1221,29 @@ _CONSENSUS_NOTES = {
     "head_count": "Smart Money wallets, whatever their size; a wallet on both sides is in both counts, took_side counts it once ($10+).",
     "capital_weighted": "Dollars those wallets paid for the side; all_whales_* = every holder, not only large ones.",
     "data_as_of": "Each part has its own time (UTC); positions = the last full read of the holders. null = not known.",
+    "reads_disagree": "true = a warning: wallets and dollars are on different sides, or one is clear (65%+ on a side) and the other near even (45-55%). "
+                      "reads_gap_pp = head_count.yes_pct minus smart_yes_pct, in points.",
     "in_form_wallets": "Top 10% by Form vs price; positions, not a forecast.",
     "market_makers": "Inventory they trade around, not a view; still in the counts above.",
     "more": "Definitions: resource orcalayer://methodology or https://orcalayer.com/methodology",
 }
 
 
-def _reads_disagree(head_yes_pct: float | None, cap_yes_pct: float | None) -> bool | None:
-    """True when most wallets are on one side and most dollars on the other; None when a read is missing or split exactly in half."""
-    if head_yes_pct is None or cap_yes_pct is None or head_yes_pct == 50 or cap_yes_pct == 50:
+def _reads_differ(head_yes_pct: float | None, cap_yes_pct: float | None) -> str | None:
+    """How wallets and dollars differ: "sides", "amounts" (one leans clearly, the other is near even), "" = no warning, None = one of the two is missing."""
+    if head_yes_pct is None or cap_yes_pct is None:
         return None
-    return (head_yes_pct > 50) != (cap_yes_pct > 50)
+    head, cap = head_yes_pct - 50, cap_yes_pct - 50
+    if head * cap < 0:
+        return "sides"
+    less, more = sorted((abs(head), abs(cap)))
+    return "amounts" if more >= _CLEAR_PP and less <= _EVEN_PP else ""
 
 
-def _consensus_caveats(disagree: bool | None, price_yes: float | None) -> str:
-    """One text, always there: what matters for this market first, then the sentence that is true for all of them."""
+def _consensus_caveats(differ: str | None, price_yes: float | None) -> str:
+    """One text, always there: what matters for this market first, then the sentence that is true for all of them. A cheap YES comes before both warnings."""
     cheap = price_yes is not None and price_yes < _CHEAP_YES
-    first = _CONSENSUS_CHEAP_YES if cheap else _CONSENSUS_DISAGREE if disagree else ""
+    first = _CONSENSUS_CHEAP_YES if cheap else {"sides": _CONSENSUS_DISAGREE, "amounts": _CONSENSUS_AMOUNTS}.get(differ or "", "")
     return f"{first} {_CONSENSUS_BASE}".strip()
 
 
@@ -1303,7 +1314,7 @@ def market_consensus(
     head_yes_pct = whales.get("yes_pct")
     cap_yes_pct = _pct(smart_yes, smart_no)
     price_pct = round(price_yes * 100, 1) if price_yes is not None else None
-    disagree = _reads_disagree(head_yes_pct, cap_yes_pct)
+    differ = _reads_differ(head_yes_pct, cap_yes_pct)
 
     return {
         "market": {
@@ -1362,8 +1373,9 @@ def market_consensus(
         "last_24h": data.get("smart_money_24h"),
         "in_form_wallets": _in_form(data.get("in_form")),
         "market_makers": _market_makers(data.get("market_makers")),
-        "reads_disagree": disagree,
-        "caveats": _consensus_caveats(disagree, price_yes),
+        "reads_disagree": None if differ is None else bool(differ),
+        "reads_gap_pp": None if differ is None else round(head_yes_pct - cap_yes_pct, 1),
+        "caveats": _consensus_caveats(differ, price_yes),
         "notes": _CONSENSUS_NOTES,
     }
 
@@ -3022,10 +3034,14 @@ price stay out of the ranking.
   all_whales_yes_invested_usd / all_whales_no_invested_usd /
   all_whales_yes_pct: every wallet that holds the side, of any size and
   quality, Smart Money included; not only large wallets.
-- reads_disagree: true when most wallets are on one side and most dollars on
-  the other; null when one of the two is missing or split exactly in half.
-  When they disagree, rely on the dollars; a few large positions may be behind
-  them.
+- reads_disagree: true when there is a warning about wallets against dollars.
+  Either they point to different sides, or one leans clearly (65% or more on a
+  side) while the other is near even (45-55%): 67% of the wallets on YES with
+  53% of the dollars is two to one against almost even. Then rely on the
+  dollars; a few large positions may be behind them. null when one of the two
+  is missing.
+- reads_gap_pp: head_count.yes_pct minus smart_yes_pct, in percentage points.
+  A gap by itself is common and is not a warning.
 - When YES is under 15c, more dollars on NO is common (a NO share costs more)
   and so are more wallets on YES (many small longshot positions). Neither is a
   signal: compare smart_yes_pct with the price.
