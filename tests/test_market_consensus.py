@@ -2,6 +2,8 @@
 
 No network: the API client is replaced with a ready answer. The checks look for the key parts of the texts, not for whole sentences,
 and fail when the rule or a field it names is gone."""
+import json
+
 import pytest
 
 from orcalayer_mcp import server
@@ -64,31 +66,71 @@ def test_new_names_equal_the_old_ones(case):
     assert (head["yes_whales"], head["no_whales"]) == spec["wallets"]
 
 
-def test_the_rule_names_fields_that_are_in_the_answer(case):
+def ask(monkeypatch, price_yes, wallets, dollars):
+    class Client:
+        def _get(self, path, params=None):
+            return api_answer(price_yes, wallets, dollars)
+
+    monkeypatch.setattr(server, "_request_api_key", lambda: None)
+    monkeypatch.setattr(server, "_client_for", lambda *a, **k: Client())
+    tool = getattr(server.market_consensus, "fn", server.market_consensus)
+    return tool("1")
+
+
+BASE = "Neither read is evidence that the market is mispriced."
+SIDES = "Wallets and dollars point to different sides: rely on the dollars"
+CHEAP = "YES is under 15c"
+
+
+@pytest.mark.parametrize("price_yes, wallets, dollars, disagree, begins", [
+    (0.55, (40, 120), (900_000.0, 150_000.0), True, SIDES),       # wallets NO, dollars YES
+    (0.55, (120, 40), (150_000.0, 900_000.0), True, SIDES),       # wallets YES, dollars NO
+    (0.55, (120, 40), (900_000.0, 150_000.0), False, BASE),       # the same side: no warning
+    (0.55, (40, 120), (150_000.0, 900_000.0), False, BASE),
+    (0.55, (60, 60), (900_000.0, 150_000.0), None, BASE),         # wallets split in half
+    (0.55, (120, 40), (500.0, 500.0), None, BASE),                # dollars split in half
+    (0.55, (120, 40), (0.0, 0.0), None, BASE),                    # no dollars at all
+    (0.06, (300, 80), (20_000.0, 410_000.0), True, CHEAP),        # a cheap YES has its own line, and not the general one
+    (0.06, (80, 300), (20_000.0, 410_000.0), False, CHEAP),
+    (0.149, (300, 80), (20_000.0, 410_000.0), True, CHEAP),       # the line follows the price in this very answer
+    (0.15, (300, 80), (20_000.0, 410_000.0), True, SIDES),
+    (0.94, (80, 300), (410_000.0, 20_000.0), True, SIDES),        # a cheap NO: no line of its own (more wallets on NO only in 11 % of such markets)
+    (0.94, (300, 80), (410_000.0, 20_000.0), False, BASE),
+])
+def test_the_warning_comes_only_when_it_is_needed(monkeypatch, price_yes, wallets, dollars, disagree, begins):
+    out = ask(monkeypatch, price_yes, wallets, dollars)
+    assert out["reads_disagree"] is disagree
+    text = out["caveats"]
+    assert isinstance(text, str) and text.startswith(begins) and text.endswith(BASE)
+    assert (SIDES in text) == (begins == SIDES) and (CHEAP in text) == (begins == CHEAP)
+
+
+def test_nobody_holds_it(monkeypatch):
+    class Client:
+        def _get(self, path, params=None):
+            return {"market": {"id": "1", "price_yes": None, "price_no": None}, "whales": {}}
+
+    monkeypatch.setattr(server, "_request_api_key", lambda: None)
+    monkeypatch.setattr(server, "_client_for", lambda *a, **k: Client())
+    out = getattr(server.market_consensus, "fn", server.market_consensus)("1")
+    assert out["reads_disagree"] is None and out["caveats"] == BASE
+
+
+def test_the_texts_name_fields_that_are_in_the_answer(case):
     _, _, out = case
-    for block, fields in {"head_count": ("smart_wallets_yes", "smart_wallets_no"),
-                          "capital_weighted": ("smart_yes_invested_usd", "smart_no_invested_usd", "smart_yes_pct")}.items():
-        for field in fields:
-            assert field in out["caveats"], f"the rule does not name {field}"
-            assert out[block][field] is not None, f"{block}.{field} is not in the answer"
+    assert "capital_weighted" in server._CONSENSUS_DISAGREE and "smart_yes_pct" in server._CONSENSUS_CHEAP_YES
+    assert out["capital_weighted"]["smart_yes_pct"] is not None
+    for key in out["notes"]:
+        assert key == "more" or key in out, f"notes explains {key}, which is not in the answer"
+    assert "took_side" in out["head_count"] and "all_whales_yes_pct" in out["capital_weighted"]
+    assert "not a forecast" in out["notes"]["in_form_wallets"] and "not a view" in out["notes"]["market_makers"]
 
 
-def test_the_rule_says_what_to_do(case):
+def test_the_answer_stays_short_and_the_resource_has_the_rest(case):
     _, _, out = case
-    rule = out["caveats"]
-    assert isinstance(rule, str) and rule.startswith("head_count.smart_wallets_yes")
-    assert "When they disagree, rely on the dollars" in rule
-    longshot = rule[rule.index("under about 15c"):]
-    assert "more wallets on YES is normal" in longshot and "not a signal" in longshot
-    assert "mispriced" in rule and "Neither" in rule
-
-
-def test_the_texts_are_fixed_and_notes_explain_real_fields(case):
-    _, _, out = case
-    assert out["caveats"] == server._CONSENSUS_RULE and "{counts}" not in str(out["notes"]) and "(7 of 70 scored wallets on 2026-01-02)" in out["notes"]["head_count"]
-    fields = set(out) | set(out["head_count"]) | set(out["capital_weighted"])
-    for key, text in out["notes"].items():
-        assert key in fields, f"notes explains {key}, which is not in the answer"
-        assert text.startswith(key)
-    assert "not a forecast" in out["notes"]["in_form_wallets"]
-    assert "not a view on the outcome" in out["notes"]["market_makers"]
+    size = lambda x: len(json.dumps(x, ensure_ascii=False, separators=(",", ":")).encode())  # noqa: E731
+    assert size(out["caveats"]) < 250 and size(out["notes"]) < 700
+    text = server.methodology_resource()
+    for word in ("reads_disagree", "took_side", "divergence_pp", "in_form_wallets", "market_makers", "data_as_of", "all_whales_yes_invested_usd", "under 15c"):
+        assert word in text, f"the methodology resource does not explain {word}"
+    assert "orcalayer://methodology" in out["notes"]["more"]

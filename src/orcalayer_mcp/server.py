@@ -1204,44 +1204,36 @@ def _resolve_market(market: str | int, key: str | None) -> tuple[str, dict | Non
     return ref, None
 
 
-# 0.5.61 (r/mcp feedback): the rule for reading the two consensus reads, first and always the same text; what a single field means is in notes.
-_CONSENSUS_RULE = (
-    "head_count.smart_wallets_yes / smart_wallets_no count wallets, whatever their size; "
-    "capital_weighted.smart_yes_invested_usd / smart_no_invested_usd count dollars. When they disagree, rely on the dollars; "
-    "a few large positions may be behind them. When YES is under about 15c, more wallets on YES is normal (many small longshot "
-    "positions) and is not a signal; more dollars on NO is normal there too, because a NO share costs more, so compare "
-    "smart_yes_pct with the price. Neither read is evidence that the market is mispriced."
-)
+# 0.5.67 (r/mcp feedback): caveats and notes were 58 % of every answer, and a text that never changes is not read. Now the warning comes when the two reads
+# point to different sides, a cheap YES has a line of its own, and the full definitions are in the methodology resource.
+_CONSENSUS_BASE = "Neither read is evidence that the market is mispriced."
+_CONSENSUS_DISAGREE = ("Wallets and dollars point to different sides: rely on the dollars (capital_weighted); a few large positions may be behind them.")
+# 29.12.2026, 1,493 open markets with YES at 1-15c: more dollars on NO in 83 %, more wallets on YES in 30 % (78 % of those over $1M traded). There is no such line for
+# a cheap NO: of 267 markets with YES at 85-99c more dollars were on YES in 92 %, but more wallets on NO only in 11 %.
+_CONSENSUS_CHEAP_YES = ("YES is under 15c: more wallets on YES and more dollars on NO are common here and are not a signal; compare smart_yes_pct with the price.")
+_CHEAP_YES = 0.15
 _CONSENSUS_NOTES = {
-    "data_as_of": (
-        "data_as_of: each part has its own time (UTC), not the time you asked. price and volume: when they were read from Polymarket (older than 5 minutes: "
-        "read again for this answer; if Polymarket did not answer, the last ones we have). positions: the last full read of the market's holders, behind head_count, capital_weighted, in_form_wallets and "
-        "market_makers; wallets that traded since are newer. last_24h: the end of that window. null = not known."
-    ),
-    "head_count": (
-        "head_count: wallets from " + _SMART_SET + ". The busiest markets count hundreds, a handful over a thousand. A wallet "
-        "holding both sides is in both counts; took_side counts each wallet once, on its bigger side and only with $10+ there. "
-        "yes_whales / no_whales are the old names of smart_wallets_yes / smart_wallets_no."
-    ),
-    "all_whales_yes_invested_usd": (
-        "all_whales_yes_invested_usd / all_whales_no_invested_usd / all_whales_yes_pct: every wallet that holds the side, of any "
-        "size and quality, Smart Money included; not only large wallets."
-    ),
-    "divergence_pp": (
-        "divergence_pp: each read's YES share minus the YES price, in percentage points. It is positioning information, not "
-        "evidence that the market is mispriced."
-    ),
-    "in_form_wallets": (
-        "in_form_wallets: wallets from the top 10% by Form vs price holding each side (positions of $10+, each wallet on its "
-        "bigger side). shown is false on crypto, within a day of the end or the game start, with fewer than 3 such wallets or a "
-        "YES price outside 5-95c. In a pre-registered test on closed markets the side held by 2/3+ of three or more of them won "
-        "more often than its price implied (orcalayer.com/methodology#in-form-wallets); it describes positions, not a forecast."
-    ),
-    "market_makers": (
-        "market_makers: a market maker's position is inventory it trades around, not a view on the outcome; those wallets are "
-        "still in head_count and capital_weighted."
-    ),
+    "head_count": "Smart Money wallets, whatever their size; a wallet on both sides is in both counts, took_side counts it once ($10+).",
+    "capital_weighted": "Dollars those wallets paid for the side; all_whales_* = every holder, not only large ones.",
+    "data_as_of": "Each part has its own time (UTC); positions = the last full read of the holders. null = not known.",
+    "in_form_wallets": "Top 10% by Form vs price; positions, not a forecast.",
+    "market_makers": "Inventory they trade around, not a view; still in the counts above.",
+    "more": "Definitions: resource orcalayer://methodology or https://orcalayer.com/methodology",
 }
+
+
+def _reads_disagree(head_yes_pct: float | None, cap_yes_pct: float | None) -> bool | None:
+    """True when most wallets are on one side and most dollars on the other; None when a read is missing or split exactly in half."""
+    if head_yes_pct is None or cap_yes_pct is None or head_yes_pct == 50 or cap_yes_pct == 50:
+        return None
+    return (head_yes_pct > 50) != (cap_yes_pct > 50)
+
+
+def _consensus_caveats(disagree: bool | None, price_yes: float | None) -> str:
+    """One text, always there: what matters for this market first, then the sentence that is true for all of them."""
+    cheap = price_yes is not None and price_yes < _CHEAP_YES
+    first = _CONSENSUS_CHEAP_YES if cheap else _CONSENSUS_DISAGREE if disagree else ""
+    return f"{first} {_CONSENSUS_BASE}".strip()
 
 
 @mcp.tool(title="Smart-money consensus on a market", annotations=_read_only("Smart-money consensus on a market"))
@@ -1311,6 +1303,7 @@ def market_consensus(
     head_yes_pct = whales.get("yes_pct")
     cap_yes_pct = _pct(smart_yes, smart_no)
     price_pct = round(price_yes * 100, 1) if price_yes is not None else None
+    disagree = _reads_disagree(head_yes_pct, cap_yes_pct)
 
     return {
         "market": {
@@ -1369,8 +1362,9 @@ def market_consensus(
         "last_24h": data.get("smart_money_24h"),
         "in_form_wallets": _in_form(data.get("in_form")),
         "market_makers": _market_makers(data.get("market_makers")),
-        "caveats": _CONSENSUS_RULE,
-        "notes": _with_counts(_CONSENSUS_NOTES),
+        "reads_disagree": disagree,
+        "caveats": _consensus_caveats(disagree, price_yes),
+        "notes": _CONSENSUS_NOTES,
     }
 
 
@@ -3018,6 +3012,41 @@ record the market's final price on Polymarket is used. There is no such record
 for markets settled before March 2026, so those settled 50/50 or at a last fair
 price stay out of the ranking.
 
+## Reading market_consensus
+- head_count: wallets from the Smart Money set, counted whatever the size of
+  their position. The busiest markets count hundreds, a handful over a
+  thousand. A wallet holding both sides is in both counts; took_side counts
+  each wallet once, on its bigger side and only with $10+ there. yes_whales /
+  no_whales are the old names of smart_wallets_yes / smart_wallets_no.
+- capital_weighted: the dollars those wallets paid for each side.
+  all_whales_yes_invested_usd / all_whales_no_invested_usd /
+  all_whales_yes_pct: every wallet that holds the side, of any size and
+  quality, Smart Money included; not only large wallets.
+- reads_disagree: true when most wallets are on one side and most dollars on
+  the other; null when one of the two is missing or split exactly in half.
+  When they disagree, rely on the dollars; a few large positions may be behind
+  them.
+- When YES is under 15c, more dollars on NO is common (a NO share costs more)
+  and so are more wallets on YES (many small longshot positions). Neither is a
+  signal: compare smart_yes_pct with the price.
+- divergence_pp: each read's YES share minus the YES price, in percentage
+  points. It is positioning information, not evidence that the market is
+  mispriced.
+- in_form_wallets: wallets from the top 10% by Form vs price holding each side
+  (positions of $10+, each wallet on its bigger side). shown is false on
+  crypto, within a day of the end or the game start, with fewer than 3 such
+  wallets or a YES price outside 5-95c. In a pre-registered test on closed
+  markets the side held by 2/3+ of three or more of them won more often than
+  its price implied; it describes positions, not a forecast.
+- market_makers: a market maker's position is inventory it trades around, not a
+  view on the outcome; those wallets are still in head_count and
+  capital_weighted.
+- data_as_of: each part has its own time (UTC). price and volume: when they
+  were read from Polymarket; older than 5 minutes, they are read again for the
+  answer, and if Polymarket does not answer, the last ones are used. positions:
+  the last full read of the market's holders; wallets that traded since are
+  newer. last_24h: the end of that window.
+
 ## Polymarket's numbers, and what OrcaLayer counts beyond them
 - The lifetime P&L headline on a wallet page is Polymarket's figure; OrcaLayer
   shows its own computation when Polymarket has none.
@@ -3030,6 +3059,9 @@ price stay out of the ranking.
 - NegRisk conversions (No on one outcome turned into Yes on all the others) are
   not yet part of a market's P&L, so for wallets that convert often OrcaLayer's
   total reads lower than their profile's.
+- In the win rate a market counts when the wallet traded in it; outcomes
+  received only by converting a NegRisk position are not counted as separate
+  markets.
 - Because the two are counted differently, they can differ. When a fresh
   Polymarket figure and OrcaLayer's computation disagree on whether a wallet
   is up or down and both amounts are above $100, the wallet page marks

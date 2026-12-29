@@ -82,7 +82,8 @@ def test_markets(api):
 def test_consensus(api):
     out = run("market_consensus", "1")
     assert out["data_as_of"] == {"price": OLD, "volume": OLD, "positions": OLD, "last_24h": NEW}
-    assert all(k in out["notes"]["data_as_of"] for k in out["data_as_of"])
+    text = server.methodology_resource()          # 0.5.67: the note is one line, each time is explained in the resource
+    assert all(k in text[text.index("- data_as_of:"):] for k in out["data_as_of"]) and "own time (UTC)" in out["notes"]["data_as_of"]
 
 
 def test_frontline(api):
