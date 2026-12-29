@@ -56,6 +56,8 @@ def test_notice(name):
         named = {t for t in TOOLS if re.search(rf"\b{t}\b", free)}
         assert named and named <= FREE, f"{name}: the free way must name free tools only, got {named}"
         assert f"Free now: {free}." in text
+    if name != "api_usage":  # 0.5.65: how to try it stands before the price, the price next to the link
+        assert 0 < text.index("Free for 3 days, no card: https://orcalayer.com/developers#trial") < text.index(f"Premium, {server.PREMIUM_PRICE}: https://orcalayer.com/pricing?")
     page = "settings/developer" if name == "api_usage" else "pricing"
     assert f"https://orcalayer.com/{page}?" in text and f"utm_campaign={name}" in text
     assert "ORCALAYER_API_KEY" in text and "Authorization: Bearer <key>" in text

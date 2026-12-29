@@ -283,6 +283,9 @@ def _client_for(key: str | None, timeout: float | None = None) -> OrcaLayer:
             if timeout is not None:
                 kwargs["timeout"] = timeout
             client = OrcaLayer(**kwargs)
+            if key is None and _ANON_BASE_URL:
+                # 0.5.65: the hosted server asks from its own machine; this tells the API that nobody showed a key, so a Premium address stays closed
+                client._client.headers["X-Usage-Surface"] = "mcp_anon"
             _clients[cache_key] = client
         return client
 
@@ -323,6 +326,29 @@ def _iso_utc(ts: Any) -> str | None:
     return datetime.fromtimestamp(t, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _utc(value: Any) -> str | None:
+    """An API time (ISO text or unix seconds) as ISO 8601 UTC to the second; None when there is none."""
+    if isinstance(value, str) and not value.replace(".", "", 1).isdigit():
+        try:
+            t = datetime.fromisoformat(re.sub(r"\.\d+", "", value.strip()).replace(" ", "T").replace("Z", "+00:00"))  # 3.10 reads no odd fractions
+        except ValueError:
+            return None
+        return (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return _iso_utc(float(value) if isinstance(value, str) else value)
+
+
+def _oldest(values: Any) -> str | None:
+    """The earliest of several API times: what a group of numbers is at least as fresh as."""
+    return min((t for t in map(_utc, values) if t), default=None)
+
+
+# 0.5.65 (r/mcp: without a time an agent tells every number as "right now"). Only the time of the data; null = not known, and the note says so.
+_NOTE_DATA_AS_OF = (
+    "data_as_of (UTC), when the data was read or built, not when you asked: record = the nightly build behind win rate, wins, losses, profit factor and rankings; "
+    "total_pnl = when Polymarket's figure was read; activity = trades and volume; realized_pnl_closed_7d_through = its last full day. null = not known."
+)
+
+
 def _trade_date(ts: Any) -> str | None:
     """ISO date (UTC) of a trade timestamp."""
     try:
@@ -345,8 +371,9 @@ _NOTE_MARKET_WIN_RATE = (
     "kept under this name for compatibility. It is the win rate the Smart Money test checks (55%+), the same in every tool."
 )
 _NOTE_PNL = (
-    "total_pnl: the wallet's lifetime realized profit and loss in USD as Polymarket reports it, after fees, open positions "
-    "not included (OrcaLayer's own reconstruction when Polymarket's figure is not synced)."
+    "total_pnl: the wallet's realized profit and loss over its whole history in USD, after fees. Every settled market counts, claimed or not, "
+    "plus the sold part of open positions; open positions are not included. It starts from the figure on the wallet's Polymarket profile and "
+    "adds settled markets that figure leaves for later, so the two numbers can differ."
 )
 _NOTE_VOLUME = (
     "indexed_volume_usd / indexed_trades: the wallet's fills in OrcaLayer's on-chain index. Not Polymarket's volume "
@@ -563,10 +590,12 @@ def leaderboard(
     return {
         "wallets": rows,
         "total": data.get("total"),
+        "as_of": _utc(data.get("as_of")),
         "sort": data.get("sort", sort),
         "filter": "+".join(x for x in (("under_radar" if under_radar else filter), ("liquidity_provider" if liquidity_provider else ""),
                                        (f"habit:{habit}" if habit else "")) if x),
         "notes": {
+            "as_of": "as_of: the last nightly build of the ranking (UTC). Win rates, trades and labels are of that moment; total_pnl is read again during the day.",
             "total": (
                 "How many wallets match the filter. filter='smart' means " + _SMART_SET + "."
             ),
@@ -796,6 +825,12 @@ def wallet_overview(
             "proxy_wallet": profile.get("proxy_wallet"),
             "url": _wallet_url(profile.get("proxy_wallet") or profile.get("address") or ref, "wallet_overview"),
         },
+        "data_as_of": {
+            "record": _utc(data.get("rankings_as_of")),
+            "total_pnl": _utc(stats.get("total_pnl_as_of")),
+            "activity": _utc(data.get("as_of")),
+            "realized_pnl_closed_7d_through": stats.get("pnl_day"),
+        },
         "performance": {
             "total_pnl": stats.get("total_pnl"),
             # 0.5.32: the overview now carries the real figure (orcalayer-main 10.12, backend 801e868): cashPnl of the wallet's live
@@ -837,6 +872,7 @@ def wallet_overview(
         "degraded": data.get("degraded", False),
         "as_of": data.get("as_of"),
         "notes": {
+            "data_as_of": _NOTE_DATA_AS_OF,
             "total_pnl": _NOTE_PNL,
             "pnl_7d": (
                 "pnl_7d: change in the wallet's Polymarket P&L over the past 7 days, open positions included, from the "
@@ -988,11 +1024,14 @@ def wallet_positions(
         for p in top
     ]
     return {
+        "as_of": _utc(data.get("as_of")),
         "positions": shown,
         "shown": len(shown),
         "total_open": total,
         "more_not_shown": max(0, total - len(shown)),
         "url": _wallet_url(ref, "wallet_positions"),
+        "notes": {"as_of": "as_of: when the positions and prices were read from Polymarket (UTC). null = Polymarket did not answer and this is OrcaLayer's own "
+                           "estimate from its trade index, which can lag."},
     }
 
 
@@ -1042,6 +1081,7 @@ def markets(
             "event_slug": m.get("event_slug"),
             "category": m.get("category"),
             "price_yes": m.get("price_yes"),
+            "price_as_of": _utc(m.get("price_as_of")),
             "smart_wallets_yes": m.get("whales_yes"),
             "smart_wallets_no": m.get("whales_no"),
             "volume_usd": m.get("volume"),
@@ -1053,7 +1093,14 @@ def markets(
     return {
         "markets": shown,
         "total": data.get("total"),
+        "smart_wallets_as_of": _utc(data.get("whales_as_of")),
+        "searched_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "notes": {
+            "price_as_of": (
+                "price_as_of: when price_yes and volume_usd were read from Polymarket (UTC). Markets that end more than 30 days from now are read about every 6 hours, "
+                "so say the time with the price; market_consensus of the same market has the same price. smart_wallets_as_of: the nightly count of holders. "
+                "searched_at: when the list of open markets was searched, also for an empty answer."
+            ),
             "smart_wallets_yes": _NOTE_SMART_WALLETS,
             "volume_usd": _NOTE_MARKET_VOLUME,
         },
@@ -1137,6 +1184,11 @@ _CONSENSUS_RULE = (
     "smart_yes_pct with the price. Neither read is evidence that the market is mispriced."
 )
 _CONSENSUS_NOTES = {
+    "data_as_of": (
+        "data_as_of: each part has its own time (UTC), not the time you asked. price and volume: when they were read from Polymarket (markets that end more than 30 days "
+        "from now, about every 6 hours). positions: the last full read of the market's holders, behind head_count, capital_weighted, in_form_wallets and "
+        "market_makers; wallets that traded since are newer. last_24h: the end of that window. null = not known."
+    ),
     "head_count": (
         "head_count: wallets from " + _SMART_SET + ". The busiest markets count hundreds, a handful over a thousand. A wallet "
         "holding both sides is in both counts; took_side counts each wallet once, on its bigger side and only with $10+ there. "
@@ -1243,6 +1295,12 @@ def market_consensus(
             "end_date": mkt.get("end_date"),
             "closed": bool(mkt.get("closed")),
         },
+        "data_as_of": {
+            "price": _utc(mkt.get("price_as_of")),
+            "volume": _utc(mkt.get("volume_as_of")),
+            "positions": _utc((data.get("as_of") or {}).get("positions")),
+            "last_24h": _utc((data.get("as_of") or {}).get("flow_24h")),
+        },
         "head_count": {
             # 0.5.61: the names the markets tool uses; yes_whales / no_whales are the same numbers under their old names
             "smart_wallets_yes": whales.get("yes"),
@@ -1331,7 +1389,7 @@ def isw_frontline(
         counts: dict[str, int] = {}
         for r in rows:
             counts[r.get("worst_threat") or "?"] = counts.get(r.get("worst_threat") or "?", 0) + 1
-        return {"cities": rows, "shown": len(rows), "by_worst_threat": counts,
+        return {"as_of": _oldest(r.get("last_check") for r in rows), "cities": rows, "shown": len(rows), "by_worst_threat": counts,
                 "page": _site_url("/territory", "isw_frontline"), "notes": {"isw": _ISW_NOTE}}
     name = str(city).strip()
     try:
@@ -1348,12 +1406,12 @@ def isw_frontline(
         subs.append({k: sub.get(k) for k in ("label", "check_type", "threat", "russian_control", "russian_advance", "gains_24h",
                                             "coverage", "closest_distance_m")}
                     | {"market": {"id": m.get("id"), "question": m.get("question"), "price_yes": m.get("price_yes"),
-                                  "volume": m.get("volume"), "end_date": m.get("end_date"),
+                                  "price_as_of": _utc(m.get("price_as_of")), "volume": m.get("volume"), "end_date": m.get("end_date"),
                                   "url": _market_url(m.get("id"), "isw_frontline", src)}})
     events = [{k: e.get(k) for k in ("timestamp", "event_type", "severity", "details", "subscription_label")}
               for e in (d.get("events") or [])[:30]]
     return {"city": d.get("city"), "worst_threat": d.get("worst_threat"), "coordinates": d.get("coordinates"),
-            "last_check": _iso_utc(d.get("last_check")) or d.get("last_check"), "stale": d.get("stale"),
+            "as_of": _utc(d.get("last_check")), "last_check": _iso_utc(d.get("last_check")) or d.get("last_check"), "stale": d.get("stale"),
             "markets": subs, "events": events, "events_days": d.get("events_days"),
             "page": _site_url("/territory", "isw_frontline", src), "notes": {"isw": _ISW_NOTE}}
 
@@ -1404,16 +1462,19 @@ def weather_markets(
     src = _utm_source()
     if not city:
         d = _anon_get("weather/cities")
+        built = _utc(d.get("_built_at"))
         rows = sorted(d.get("cities") or [], key=lambda r: -(_num(r.get("event_volume")) or 0))[:max(1, min(limit, 60))]
         out = [{"slug": r.get("slug"), "name": r.get("name"), "country": r.get("country"), "local_time": r.get("local_time"),
                 "curr_temp_c": _num(r.get("curr_temp_c")), "max_temp_c_today": _num(r.get("max_temp_c")),
-                "favourite_bucket": r.get("lead_bucket"), "favourite_price": _num(r.get("lead_yes")),
+                "observed_at": _utc(r.get("observed_at")),
+                "favourite_bucket": r.get("lead_bucket"), "favourite_price": _num(r.get("lead_yes")), "price_as_of": _utc(r.get("lead_as_of")),
                 "open_volume_usd": _num(r.get("event_volume")), "open_markets": r.get("n_events"),
                 "url": _site_url(f"/weather/{r.get('slug')}", "weather_markets", src)} for r in rows]
         t = d.get("totals") or {}
-        return {"cities": out, "shown": len(out),
+        return {"as_of": built, "cities": out, "shown": len(out),
                 "totals": {k: t.get(k) for k in ("n_cities", "live_events", "open_volume", "vol_24h")},
-                "notes": {"weather": _WEATHER_NOTE}}
+                "notes": {"as_of": "as_of: when this list was built (UTC); observed_at: the station's last reading; price_as_of: when the price was read.",
+                          "weather": _WEATHER_NOTE}}
     slug = _weather_slug(city)
     d = _anon_get(f"weather/city/{slug}")
     c, truth = d.get("city") or {}, d.get("truth") or {}
@@ -1423,7 +1484,7 @@ def weather_markets(
         bs = sorted(e.get("buckets") or [], key=lambda b: -(_num(b.get("yes")) or 0))
         sp, fav = e.get("ensemble_spread") or {}, max((b for b in e.get("buckets") or [] if b.get("model") is not None), key=lambda b: b["model"], default=None)
         markets.append({"title": e.get("title"), "date": e.get("date_local"), "kind": e.get("kind"),
-                        "volume_usd": _num(e.get("volume")),
+                        "volume_usd": _num(e.get("volume")), "prices_as_of": _oldest(b.get("price_as_of") for b in bs[:6]),
                         "buckets": [{"bucket": b.get("bucket"), "price_yes": _num(b.get("yes")), "volume_usd": _num(b.get("volume")),
                                      "url": _market_url(b.get("market_id"), "weather_markets", src)} for b in bs[:6]],
                         "buckets_total": len(bs),
@@ -1540,6 +1601,8 @@ def whale_alerts(
 # 0.5.62 (r/mcp feedback): what a tool that needs a key says without one. An agent reads it and tells the person, so it names what the tool
 # gives, what can be had free right now and what that lacks, then where the key comes from. Facts only: no selling, no telling the agent to buy.
 # Every tool of _PREMIUM_TOOLS has a row (tests/test_key_notice.py); None = no free tool covers any of it.
+# 0.5.65: the price stands next to the link; our daily check compares it with the live pricing page.
+PREMIUM_PRICE = "$19.99 a month"
 _KEY_NOTES: dict[str, tuple[str, str | None]] = {
     "whale_alerts": (
         "It lists recent single trades of Smart Money wallets across all markets, above a size you set, with the position after each.",
@@ -1617,8 +1680,10 @@ def _premium_notice(tool: str) -> str:
         f"{tool} needs an OrcaLayer API key" + ("; any key works, also one whose plan has ended." if any_key else " (Premium)."),
         gives,
         f"Free now: {free}." if free else "No free tool covers this.",
-        f"Key: {_site_url('/settings/developer' if any_key else '/pricing', tool)}",
-        None if tool in _NO_PASS_NOTE else f"An x402 pass works too ($1 for 24 hours, $5 for 7 days): {_SITE}/docs/api#x402-pass",
+        f"Key: {_site_url('/settings/developer', tool)}" if any_key else
+        f"Free for 3 days, no card: {_SITE}/developers#trial",
+        None if any_key else f"Premium, {PREMIUM_PRICE}: {_site_url('/pricing', tool)}",
+        None if tool in _NO_PASS_NOTE else f"Or an x402 pass ($1 for 24 hours, $5 for 7 days): {_SITE}/docs/api#x402-pass",
         "Set ORCALAYER_API_KEY for the local server, or send Authorization: Bearer <key> to https://orcalayer.com/mcp.",
     )))
 

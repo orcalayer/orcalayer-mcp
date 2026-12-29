@@ -85,8 +85,9 @@ Polymarket's figure; Smart Money counts are wallets, whatever their size.
 > (`/api/public/v1/live/trades`) also carries fills on Polymarket's Protocol V2
 > markets (rolling out since 2026-11-23), which the public activity feed does
 > not, in the same shape plus `"source": "indexer"` (the V2 marker) and
-> `"path"`. Most arrive ~1 s after the block (`"path": "fast"`, a direct listener
-> on the exchange's `OrderFilled` events: median 0.9 s, p90 1.4 s); the rest come
+> `"path"`. Most arrive about 2 seconds after the trade is on-chain (measured
+> 27 December 2026; `"path": "fast"`, a direct listener on the exchange's
+> `OrderFilled` events); the rest come
 > from our indexer ~30-60 s after the block (`"path": "indexer"`) — a block the
 > listener missed, a market created minutes earlier, or fills from about the last
 > minute before you connected. Each fill comes once either way.
@@ -159,7 +160,7 @@ Restart Claude Desktop after editing the config.
 
 ## Use the hosted server
 
-The same 30 tools, prompts and resources are served at
+The same 31 tools, prompts and resources are served at
 `https://orcalayer.com/mcp` over Streamable HTTP. No account is needed for the
 public tools. In Claude: Settings → Connectors → Add custom connector → paste
 the URL. For the Premium tools, send your Premium key as the
