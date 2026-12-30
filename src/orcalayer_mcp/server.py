@@ -1816,7 +1816,7 @@ def pnl_leaderboard(
         "notes": {
             "pnl_usd": "Realized PnL inside the window, after fees, from every settled market, claimed or not; not lifetime P&L.",
             "pnl_polymarket_usd": "The same window from Polymarket's own daily series; it counts some settled markets differently.",
-            "win_rate": "resolved_won / resolved_markets inside the window, %; not the wallet's lifetime win rate. null = nothing resolved in it.",
+            "win_rate": "resolved_won / resolved_markets inside the window, %; not the wallet's lifetime win rate. null = nothing resolved in it. A market that paid both sides in part, such as a cancelled 50/50, is not counted.",
             "provisional": "true = the latest days can still gain wallets; final once as_of <= settled_through.",
             "pm_data_gap": "Non-null = Polymarket's own daily data has a gap for this wallet (missing volume, USD).",
             "wallet_pages": "https://orcalayer.com/wallet/<wallet> for the full profile.",
@@ -1873,7 +1873,7 @@ def resolution_events(
             "outcome": ("outcome.winner is set only on resolved events: \"Yes\" / \"No\", the outcome name, or \"50-50\"; "
                         "outcome.prices are the market prices when the event was read."),
             "detected_at": "When OrcaLayer saw the change (within ~10 min of it on Polymarket).",
-            "market": "market.id opens at https://orcalayer.com/market/<id>; market.volume is lifetime traded volume, USD.",
+            "market": "market.id opens at https://orcalayer.com/market/<id>; market.volume is lifetime volume as Polymarket counts it: shares traded, every trade once.",
         },
     }, "events")
 
